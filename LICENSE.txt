@@ -1,0 +1,7 @@
+Standard Royalty-Free Commercial License
+
+You may use these 3D models and textures in unlimited personal and commercial games, renders, apps, and interactive projects.
+You may not resell, redistribute, or repackage the raw asset files on their own or as part of another asset pack.
+
+Sign lettering meshes were generated from the Overpass open-source font family (SIL Open Font License 1.1).
+See OFL.txt included in this folder for the full font license notice.

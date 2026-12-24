@@ -1,0 +1,6 @@
+{
+  "name": "على الخط",
+  "description": "لعبة قيادة تاكسي فلسطينية ثلاثية الأبعاد بين نابلس ورام الله وجنين وطولكرم وقلقيلية مع فيزياء واقعية وحواجز واقتصاد ومهام لا تنتهي.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
