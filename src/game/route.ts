@@ -16,6 +16,8 @@ export interface CheckpointPlacement {
   laneSide: number;
   hasDetour: boolean;
   isOpen: boolean;
+  trafficJam: boolean;
+  hasSettlement: boolean;
   name: string;
   cleared: boolean;
   waited: boolean;
@@ -24,6 +26,19 @@ export interface CheckpointPlacement {
   warned: boolean;
   queueTimer: number;
   gateOpen: boolean;
+}
+
+export interface QalqilyaCorridorMeta {
+  direction: 'entering' | 'leaving';
+  funduqS: number;
+  azzunRbS: number;
+  gasStationS: number;
+  nabiIlyasS: number;
+  checkpointS: number;
+  oliveRbS: number;
+  oliveCafeS: number;
+  firdawsGarageS: number;
+  gantrySignS: number;
 }
 
 export interface SideRoadPlacement {
@@ -57,6 +72,8 @@ export interface RoundaboutPlacement {
   id: number;
   s: number;
   radius: number;
+  kind?: 'default' | 'shaheen' | 'fateh' | 'azzun' | 'olive' | 'garage';
+  label?: string;
 }
 
 export interface SpeedBumpPlacement {
@@ -81,14 +98,15 @@ export interface TunnelPlacement {
   name: string;
 }
 
-export const ROAD_HALF_WIDTH = 6.4;
-export const LANE_OFFSET = 3.0;
+export const ROAD_HALF_WIDTH = 8.6;
+export const LANE_OFFSET = 4.2;
 
 export class RouteGeometry {
   public readonly route: RouteDef;
   public readonly length: number;
   public readonly cityStartS: number; // Where destination city avenue begins
   public readonly dropoffS: number; // Deep inside destination city center!
+  public readonly qalqilyaCorridor: QalqilyaCorridorMeta | null = null;
   private readonly step = 4;
   private readonly samples: RoadSample[] = [];
   public readonly mapPoints: LiveMapPoint[] = [];
@@ -105,8 +123,11 @@ export class RouteGeometry {
   constructor(route: RouteDef) {
     this.route = route;
     this.length = route.lengthMeters;
-    this.cityStartS = Math.max(400, this.length - 360);
-    this.dropoffS = this.length - 60; // Deep inside the destination city boulevard!
+    const isQalqilyaEndInit = route.to === 'qalqilya';
+    this.cityStartS = isQalqilyaEndInit
+      ? Math.max(400, this.length - 530)
+      : Math.max(400, this.length - 440);
+    this.dropoffS = this.length - 95; // Deep inside destination city with room past garage for Al-Firdaws Supermarket!
 
     const count = Math.ceil((this.length + 140) / this.step) + 12;
     const p1 = (route.seed % 100) * 0.0628;
@@ -150,46 +171,220 @@ export class RouteGeometry {
       z += fwdZ * this.step;
     }
 
-    // Roundabouts: one entering destination city + one mid-route / departure avenue
-    const rbPositions = [
-      Math.round(this.length - 270), // Major city entrance roundabout!
-      Math.round(this.length * 0.48),
-      210,
-    ];
-    for (let i = 0; i < Math.min(route.roundabouts, rbPositions.length); i++) {
-      const s = rbPositions[i];
-      if (s > 160 && s < this.length - 120) {
-        this.roundabouts.push({ id: i, s, radius: 5.2 });
+    const isQalqilyaStart = route.from === 'qalqilya';
+    const isQalqilyaEnd = route.to === 'qalqilya';
+
+    // Exact authentic Qalqilya corridor sequence:
+    // Entering: الفندق -> دخلة عزون مع دوار -> دخلة كازية -> النبي إلياس -> حاجز قلقيلية مع مستعمرة -> دوار الزيتون -> أوليف كافيه -> لافتات -> كراج الحديقة الكبير -> سوبر ماركت الفردوس!
+    if (isQalqilyaEnd) {
+      const cpS = Math.round(this.length - 635);
+      const nabiS = Math.round(cpS - 195);
+      const gasS = Math.round(nabiS - 155);
+      const azzunS = Math.round(gasS - 150);
+      const funduqS = Math.round(azzunS - 175);
+      const oliveRbS = Math.round(this.length - 480);
+      const oliveCafeS = Math.round(this.length - 425);
+      const gantrySignS = Math.round(this.length - 244);
+      const firdawsGarageS = Math.round(this.dropoffS + 52);
+
+      this.qalqilyaCorridor = {
+        direction: 'entering',
+        funduqS,
+        azzunRbS: azzunS,
+        gasStationS: gasS,
+        nabiIlyasS: nabiS,
+        checkpointS: cpS,
+        oliveRbS,
+        oliveCafeS,
+        firdawsGarageS,
+        gantrySignS,
+      };
+
+      this.roundabouts.push({ id: 0, s: azzunS, radius: 5.8, kind: 'azzun', label: 'دوار عزون' });
+      this.roundabouts.push({ id: 1, s: oliveRbS, radius: 5.8, kind: 'olive', label: 'دوار الزيتون' });
+      this.roundabouts.push({ id: 2, s: Math.round(this.length - 216), radius: 5.8, kind: 'shaheen', label: 'دوار شاهين' });
+      this.roundabouts.push({ id: 3, s: Math.round(this.length - 144), radius: 5.8, kind: 'garage', label: 'دوار الكراج' });
+
+      // Ensure the gas station right after Azzun is always placed cleanly
+      this.fuelStations.push({ s: gasS, isElectric: false, refueledUsed: false });
+
+      // Checkpoints: Qalqilya checkpoint with settlement overlooking it + earlier corridor checkpoint if applicable
+      if (funduqS > 430) {
+        const earlyCpS = Math.round(funduqS * 0.56);
+        const earlyRoll = (route.seed + 13) % 10;
+        const earlyJam = earlyRoll >= 4;
+        this.checkpoints.push({
+          id: 0,
+          s: earlyCpS,
+          laneSide: 1,
+          hasDetour: true,
+          isOpen: false,
+          trafficJam: earlyJam,
+          hasSettlement: false,
+          name: route.checkpointNames[0] ?? 'حاجز صرة',
+          cleared: false,
+          waited: false,
+          weaved: false,
+          waitProgress: 0,
+          warned: false,
+          queueTimer: 0,
+          gateOpen: false,
+        });
+      }
+      this.checkpoints.push({
+        id: this.checkpoints.length,
+        s: cpS,
+        laneSide: -1,
+        hasDetour: true,
+        isOpen: false,
+        trafficJam: true, // Qalqilya checkpoint features lively moving traffic jam!
+        hasSettlement: true,
+        name: 'حاجز قلقيلية',
+        cleared: false,
+        waited: false,
+        weaved: false,
+        waitProgress: 0,
+        warned: false,
+        queueTimer: 1.2,
+        gateOpen: false,
+      });
+    } else if (isQalqilyaStart) {
+      const firdawsGarageS = 122;
+      const oliveCafeS = 385;
+      const oliveRbS = 438;
+      const cpS = 605;
+      const nabiS = 795;
+      const gasS = 945;
+      const azzunS = 1095;
+      const funduqS = 1270;
+
+      this.qalqilyaCorridor = {
+        direction: 'leaving',
+        funduqS,
+        azzunRbS: azzunS,
+        gasStationS: gasS,
+        nabiIlyasS: nabiS,
+        checkpointS: cpS,
+        oliveRbS,
+        oliveCafeS,
+        firdawsGarageS,
+        gantrySignS: 148,
+      };
+
+      this.roundabouts.push({ id: 0, s: 76, radius: 5.8, kind: 'garage', label: 'دوار الكراج' });
+      this.roundabouts.push({ id: 1, s: 176, radius: 5.8, kind: 'shaheen', label: 'دوار شاهين' });
+      this.roundabouts.push({ id: 2, s: oliveRbS, radius: 5.8, kind: 'olive', label: 'دوار الزيتون' });
+      if (azzunS < this.cityStartS - 180) {
+        this.roundabouts.push({ id: 3, s: azzunS, radius: 5.8, kind: 'azzun', label: 'دوار عزون' });
+      }
+      if (gasS < this.cityStartS - 140) {
+        this.fuelStations.push({ s: gasS, isElectric: false, refueledUsed: false });
+      }
+
+      this.checkpoints.push({
+        id: 0,
+        s: cpS,
+        laneSide: 1,
+        hasDetour: true,
+        isOpen: false,
+        trafficJam: true,
+        hasSettlement: true,
+        name: 'حاجز قلقيلية',
+        cleared: false,
+        waited: false,
+        weaved: false,
+        waitProgress: 0,
+        warned: false,
+        queueTimer: 0.6,
+        gateOpen: false,
+      });
+      if (this.cityStartS > funduqS + 260) {
+        const lateCpS = Math.round((funduqS + this.cityStartS) * 0.54);
+        this.checkpoints.push({
+          id: 1,
+          s: lateCpS,
+          laneSide: -1,
+          hasDetour: true,
+          isOpen: false,
+          trafficJam: (route.seed % 10) >= 4,
+          hasSettlement: false,
+          name: route.checkpointNames[route.checkpointNames.length - 1] ?? 'حاجز صرة',
+          cleared: false,
+          waited: false,
+          weaved: false,
+          waitProgress: 0,
+          warned: false,
+          queueTimer: 1.5,
+          gateOpen: false,
+        });
+      }
+    } else {
+      const rbPositions = [
+        Math.round(this.length - 295), // Major city entrance roundabout!
+        Math.round(this.length * 0.48),
+        210,
+      ];
+      for (let i = 0; i < Math.min(route.roundabouts, rbPositions.length); i++) {
+        const s = rbPositions[i];
+        if (s > 160 && s < this.length - 135) {
+          this.roundabouts.push({ id: i, s, radius: 5.8, kind: 'default' });
+        }
+      }
+
+      // Exact named checkpoints matching real West Bank corridors!
+      const cpCount = route.checkpointNames.length;
+      for (let i = 0; i < cpCount; i++) {
+        const frac = (i + 1) / (cpCount + 1);
+        let s = Math.round(280 + frac * (this.cityStartS - 380));
+        if (this.roundabouts.some((r) => Math.abs(r.s - s) < 115)) s -= 120;
+        s = Math.max(230, Math.min(this.cityStartS - 110, s));
+        const seedRoll = ((route.seed + i * 37) % 10);
+        const isOpen =
+          (cpCount >= 2 && i === cpCount - 1 && seedRoll < 3) ||
+          (cpCount === 1 && seedRoll < 2);
+        // Active checkpoints frequently have lively moving traffic jams!
+        const trafficJam = !isOpen && ((route.seed + i * 19) % 10) >= 4;
+        this.checkpoints.push({
+          id: i,
+          s,
+          laneSide: i % 2 === 0 ? 1 : -1,
+          hasDetour: !isOpen,
+          isOpen,
+          trafficJam,
+          hasSettlement: false,
+          name: route.checkpointNames[i],
+          cleared: isOpen,
+          waited: false,
+          weaved: false,
+          waitProgress: isOpen ? 1 : 0,
+          warned: false,
+          queueTimer: i * 1.1,
+          gateOpen: isOpen,
+        });
       }
     }
 
-    // Exact named checkpoints matching real West Bank corridors!
-    const cpCount = route.checkpointNames.length;
-    for (let i = 0; i < cpCount; i++) {
-      const frac = (i + 1) / (cpCount + 1);
-      let s = Math.round(280 + frac * (this.cityStartS - 380));
-      if (this.roundabouts.some((r) => Math.abs(r.s - s) < 115)) s -= 120;
-      s = Math.max(230, Math.min(this.cityStartS - 110, s));
-      // Occasionally spawn an empty/open checkpoint (keep at least 1 active on multi-checkpoint routes)
-      const seedRoll = ((route.seed + i * 37) % 10);
-      const isOpen =
-        (cpCount >= 2 && i === cpCount - 1 && seedRoll < 4) ||
-        (cpCount === 1 && seedRoll < 2);
-      this.checkpoints.push({
-        id: i,
-        s,
-        laneSide: i % 2 === 0 ? 1 : -1,
-        hasDetour: !isOpen,
-        isOpen,
-        name: route.checkpointNames[i],
-        cleared: isOpen,
-        waited: false,
-        weaved: false,
-        waitProgress: isOpen ? 1 : 0,
-        warned: false,
-        queueTimer: i * 1.1,
-        gateOpen: isOpen,
-      });
+    // Smoothly level road elevation across every roundabout so asphalt & roundabout surface sit at exact same level!
+    for (const rb of this.roundabouts) {
+      const centerIdx = Math.max(0, Math.min(this.samples.length - 1, Math.round(rb.s / this.step)));
+      const targetY = this.samples[centerIdx].y;
+      const flatHalf = 28;
+      const blendHalf = 52;
+      const iMin = Math.max(0, Math.floor((rb.s - blendHalf) / this.step));
+      const iMax = Math.min(this.samples.length - 1, Math.ceil((rb.s + blendHalf) / this.step));
+      for (let i = iMin; i <= iMax; i++) {
+        const dist = Math.abs(i * this.step - rb.s);
+        if (dist <= flatHalf) {
+          this.samples[i].y = targetY;
+        } else {
+          const t = (dist - flatHalf) / (blendHalf - flatHalf);
+          const blend = 0.5 + 0.5 * Math.cos(t * Math.PI);
+          this.samples[i].y = this.samples[i].y * (1 - blend) + targetY * blend;
+        }
+      }
+      for (let i = Math.max(1, iMin); i <= Math.min(this.samples.length - 1, iMax + 1); i++) {
+        this.samples[i].pitch = Math.atan2(this.samples[i].y - this.samples[i - 1].y, this.step);
+      }
     }
 
     // Mountain road tunnel carved cleanly through the West Bank ridge!
@@ -201,16 +396,35 @@ export class RouteGeometry {
           : route.to === 'ramallah' || route.from === 'ramallah'
             ? 'نفق جبل الطويل'
             : 'نفق جبل عيبال';
-    const isTunnelBlocked = (startS: number, endS: number, pad = 28) =>
-      this.checkpoints.some((cp) => cp.s >= startS - pad - 44 && cp.s <= endS + pad + 44) ||
-      this.roundabouts.some((rb) => rb.s >= startS - pad - 24 && rb.s <= endS + pad + 24);
+    const qCor = this.qalqilyaCorridor;
+    const isTunnelBlocked = (startS: number, endS: number, pad = 28) => {
+      if (this.checkpoints.some((cp) => cp.s >= startS - pad - 46 && cp.s <= endS + pad + 46)) return true;
+      if (this.roundabouts.some((rb) => rb.s >= startS - pad - 32 && rb.s <= endS + pad + 32)) return true;
+      if (this.fuelStations.some((fs) => fs.s >= startS - pad - 46 && fs.s <= endS + pad + 46)) return true;
+      if (qCor) {
+        if (qCor.direction === 'leaving' && startS < 500) return true;
+        const corridorAnchors = [
+          qCor.funduqS,
+          qCor.azzunRbS,
+          qCor.gasStationS,
+          qCor.nabiIlyasS,
+          qCor.checkpointS,
+          qCor.oliveRbS,
+          qCor.oliveCafeS,
+          qCor.firdawsGarageS,
+          qCor.gantrySignS,
+        ];
+        if (corridorAnchors.some((a) => a >= startS - pad - 58 && a <= endS + pad + 58)) return true;
+      }
+      return false;
+    };
     const desiredLen = Math.min(148, Math.max(112, Math.round(this.length * 0.085)));
     let chosenTunnel: TunnelPlacement | null = null;
     for (const anchorFrac of [0.56, 0.38, 0.66, 0.28, 0.48]) {
       const center = Math.round(this.cityStartS * anchorFrac + 140);
       const tStart = center - Math.floor(desiredLen / 2);
       const tEnd = center + Math.floor(desiredLen / 2);
-      if (tStart > 165 && tEnd < this.cityStartS - 95 && !isTunnelBlocked(tStart, tEnd, 32)) {
+      if (tStart > 180 && tEnd < this.cityStartS - 105 && !isTunnelBlocked(tStart, tEnd, 32)) {
         chosenTunnel = { startS: tStart, endS: tEnd, name: tunnelName };
         break;
       }
@@ -338,7 +552,11 @@ export class RouteGeometry {
       ) {
         s += 95;
       }
-      if (s < this.cityStartS - 70 && !this.inTunnelZone(s, 30)) {
+      if (
+        s < this.cityStartS - 70 &&
+        !this.inTunnelZone(s, 30) &&
+        !this.fuelStations.some((f) => Math.abs(f.s - s) < 110)
+      ) {
         this.fuelStations.push({
           s,
           isElectric: i % 2 === 1,

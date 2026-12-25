@@ -150,7 +150,84 @@ export interface SaveState {
   touchControls: 'auto' | 'on' | 'off';
   timeOfDay: TimeOfDay;
   weather: WeatherMode;
+  licensePlateText: string;
+  licensePlateStyle: LicensePlateStyle;
+  windshieldCharm: WindshieldCharmId;
 }
+
+export type LicensePlateStyle = 'pal_green' | 'pal_taxi' | 'pal_ev' | 'vip_black';
+
+export type WindshieldCharmId =
+  | 'none'
+  | 'olive_tasbih'
+  | 'kuffiyeh_charm'
+  | 'evil_eye'
+  | 'crescent_star'
+  | 'pine_fresh'
+  | 'gold_medal';
+
+export const PLATE_STYLE_OPTIONS: {
+  id: LicensePlateStyle;
+  label: string;
+  badge: string;
+  bgClass: string;
+  stripClass: string;
+  textClass: string;
+  borderClass: string;
+}[] = [
+  {
+    id: 'pal_green',
+    label: 'فلسطينية رسمية',
+    badge: 'P',
+    bgClass: 'bg-[#f4f4f1]',
+    stripClass: 'bg-[#15803d]',
+    textClass: 'text-[#14532d]',
+    borderClass: 'border-[#166534]',
+  },
+  {
+    id: 'pal_taxi',
+    label: 'عمومي / تاكسي',
+    badge: 'P',
+    bgClass: 'bg-[#15803d]',
+    stripClass: 'bg-[#0a0a0a]',
+    textClass: 'text-white',
+    borderClass: 'border-[#dcfce7]',
+  },
+  {
+    id: 'pal_ev',
+    label: 'مركبة كهربائية',
+    badge: 'EV',
+    bgClass: 'bg-[#e0f2fe]',
+    stripClass: 'bg-[#0284c7]',
+    textClass: 'text-[#0c4a6e]',
+    borderClass: 'border-[#0369a1]',
+  },
+  {
+    id: 'vip_black',
+    label: 'VIP سوداء ذهبية',
+    badge: 'VIP',
+    bgClass: 'bg-[#111318]',
+    stripClass: 'bg-[#d97706]',
+    textClass: 'text-[#fde047]',
+    borderClass: 'border-[#f59e0b]',
+  },
+];
+
+export const WINDSHIELD_CHARMS: {
+  id: WindshieldCharmId;
+  label: string;
+  desc: string;
+  icon: string;
+  accentClass: string;
+}[] = [
+  { id: 'none', label: 'بدون تعليقة', desc: 'زجاج صافي وبسيط', icon: '✕', accentClass: 'text-[#9ca3af]' },
+  { id: 'olive_tasbih', label: 'مسبحة زيتون', desc: 'خشب زيتون فلسطيني أصيل', icon: '📿', accentClass: 'text-emerald-300' },
+  { id: 'kuffiyeh_charm', label: 'ميدالية كوفية', desc: 'شال تراثي أبيض وأسود', icon: '🧣', accentClass: 'text-white' },
+  { id: 'evil_eye', label: 'خرزة زرقاء', desc: 'خرزة الحماية الكلاسيكية', icon: '🧿', accentClass: 'text-sky-300' },
+  { id: 'crescent_star', label: 'هلال ذهبي', desc: 'ميدالية معدنية لامعة', icon: '🌙', accentClass: 'text-amber-300' },
+  { id: 'pine_fresh', label: 'معطّر جبل الأخضر', desc: 'رائحة الصنوبر المنعشة', icon: '🌲', accentClass: 'text-emerald-400' },
+  { id: 'gold_medal', label: 'ميدالية الكابتن', desc: 'شعار سائق الخط المميّز', icon: '🏅', accentClass: 'text-yellow-300' },
+];
 
 export type RadioStationId = 'off' | 'turath' | 'tarab' | 'akhbar' | 'hawar' | 'dispatch';
 
@@ -376,6 +453,9 @@ export interface HudSnapshot {
   maxSeats: number;
   passengerType: PassengerType;
   passengerName: string;
+  passengerStage: PassengerStage;
+  passengerStageProgress: number;
+  pickupBayDistance: number;
   cameraMode: CameraMode;
   headlightsOn: boolean;
   driftMode: boolean;
@@ -423,6 +503,13 @@ export interface LiveChallenge {
   reward: number;
   secondsLeft: number;
 }
+
+export type PassengerStage =
+  | 'waiting_origin'
+  | 'boarding_origin'
+  | 'carrying'
+  | 'boarding_roadside'
+  | 'alighting_dropoff';
 
 export interface LoanPaymentRecord {
   vehicleId: VehicleId;

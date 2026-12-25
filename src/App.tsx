@@ -33,6 +33,7 @@ import {
   CITIES,
   CityId,
   generateMissionBonus,
+  generateRideRequests,
   getRouteBetween,
   getRoutesFrom,
   getUpgradeCost,
@@ -71,10 +72,13 @@ const INITIAL_HUD: HudSnapshot = {
   elapsedSeconds: 0,
   cash: 260,
   debt: 0,
-  passengers: 4,
+  passengers: 0,
   maxSeats: 4,
   passengerType: 'family',
   passengerName: '',
+  passengerStage: 'waiting_origin',
+  passengerStageProgress: 0,
+  pickupBayDistance: 17,
   cameraMode: 'chase',
   headlightsOn: false,
   driftMode: false,
@@ -322,6 +326,11 @@ export default function App() {
     engine.setSoundEnabled(saveRef.current.soundEnabled);
     engine.setRadioStation(saveRef.current.radioStation, false);
     engine.setRadioVolume(saveRef.current.radioVolume);
+    engine.applyCustomization(
+      saveRef.current.licensePlateText,
+      saveRef.current.licensePlateStyle,
+      saveRef.current.windshieldCharm,
+    );
     const initVehicle = VEHICLES[saveRef.current.selectedVehicle];
     const initTx: TransmissionMode = initVehicle.isElectric
       ? 'auto'
@@ -621,9 +630,59 @@ export default function App() {
               </div>
             )}
 
-            {hud.nearDropoffBay && (
+            {hud.passengerStage === 'waiting_origin' && (
+              <div
+                className={`px-4 py-2 rounded-xl font-bold text-xs sm:text-sm shadow-lg border ${
+                  hud.pickupBayDistance < -12
+                    ? 'bg-[#2a1919]/92 border-red-400/55 text-red-200'
+                    : 'bg-[#0e241b]/92 border-emerald-400/60 text-emerald-200'
+                }`}
+              >
+                {hud.pickupBayDistance < -12
+                  ? 'تجاوزت المجمع — ارجع للخلف قليلاً لتحميل الركاب!'
+                  : hud.pickupBayDistance > 5
+                    ? `الركاب ينتظرون في المجمع (${hud.pickupBayDistance} م) — تقدّم وقف لتحميلهم!`
+                    : 'قف هنا الآن لصعود الركاب إلى السيارة!'}
+              </div>
+            )}
+
+            {(hud.passengerStage === 'boarding_origin' || hud.passengerStage === 'boarding_roadside') && (
+              <div className="px-4 py-2.5 rounded-xl bg-[#0e241b]/94 border border-emerald-400/60 shadow-lg min-w-[235px]">
+                <div className="flex items-center justify-between gap-3 text-xs font-bold text-emerald-200 mb-1.5">
+                  <span>جارٍ صعود الركاب إلى السيارة...</span>
+                  <span className="tabular-nums text-white">
+                    {hud.passengers}/{hud.maxSeats}
+                  </span>
+                </div>
+                <div className="h-2 bg-white/15 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-400 transition-all duration-100"
+                    style={{ width: `${Math.round(hud.passengerStageProgress * 100)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {hud.passengerStage === 'alighting_dropoff' && (
+              <div className="px-4 py-2.5 rounded-xl bg-[#27200e]/94 border border-amber-400/65 shadow-lg min-w-[235px]">
+                <div className="flex items-center justify-between gap-3 text-xs font-bold text-amber-200 mb-1.5">
+                  <span>جارٍ نزول الركاب في المجمع...</span>
+                  <span className="tabular-nums text-white">
+                    {hud.passengers}
+                  </span>
+                </div>
+                <div className="h-2 bg-white/15 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-amber-400 transition-all duration-100"
+                    style={{ width: `${Math.round(hud.passengerStageProgress * 100)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {hud.nearDropoffBay && hud.passengerStage === 'carrying' && (
               <div className="px-4 py-2 rounded-xl bg-amber-400 text-[#121418] font-bold text-sm shadow-lg">
-                محطة تنزيل الركاب أمامك — خفف السرعة للتوقف!
+                مجمع تنزيل الركاب أمامك — خفف السرعة للتوقف!
               </div>
             )}
 
@@ -1028,20 +1087,50 @@ export default function App() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <button
-                onClick={() => startRoute(summary.nextSuggestedCity, save.timeOfDay, save.weather)}
-                className="py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#121418] font-bold text-sm"
-              >
-                رحلة إلى {CITIES[summary.nextSuggestedCity].name}
-              </button>
-              <button
-                onClick={() => setModalOpen('map')}
-                className="py-3 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-sm"
-              >
-                الطلبات والمتجر
-              </button>
-            </div>
+            {/* Incoming Ride Requests after dropping off passengers (no auto-teleport!) */}
+            {(() => {
+              const incoming = generateRideRequests(
+                summary.route.to,
+                save.unlockedCities,
+                VEHICLES[save.selectedVehicle],
+                save.timeOfDay,
+                save.completedTrips + summary.durationSec,
+              ).slice(0, 2);
+              return (
+                <div className="space-y-2 pt-1">
+                  <div className="text-xs font-bold text-amber-300 text-center">
+                    طلبات رحلات جديدة من {CITIES[summary.route.to].name} — اختر طلباً ثم توجّه لتحميل الركاب من الكراج:
+                  </div>
+                  <div className="space-y-1.5">
+                    {incoming.map((req) => (
+                      <button
+                        key={req.id}
+                        onClick={() => startRoute(req.to, save.timeOfDay, save.weather, req, req.from)}
+                        className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-[#1b222e] hover:bg-[#253042] border border-amber-400/35 text-right transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">
+                            {PASSENGER_TYPES[req.passengerType].icon} {req.passengerName} ← {CITIES[req.to].name}
+                          </div>
+                          <div className="text-[11px] text-[#aeb5c2] truncate">
+                            {req.passengers} ركاب · استلام من كراج {CITIES[req.from].name}
+                          </div>
+                        </div>
+                        <span className="shrink-0 px-2.5 py-1 rounded-lg bg-amber-400 text-[#121418] font-bold text-xs tabular-nums">
+                          قبول · {req.fare} ₪
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    onClick={() => setModalOpen('map')}
+                    className="w-full py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-sm transition-colors"
+                  >
+                    عرض كل الطلبات والخريطة والمتجر
+                  </button>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -1057,7 +1146,7 @@ export default function App() {
               {failureInfo.reason === 'out_of_fuel' ? 'نفد الوقود/الشحن على الطريق!' : 'السيارة تعطلت من الحادث!'}
             </h2>
             <p className="text-sm text-[#c5cbd6]">
-              تقدر تطلب بنزين طوارئ أو شاحنة نقل عبر الهاتف فوراً، أو ترجع للمحطة.
+              اتصل بالإسعاف أو الشرطة أو الونش من الهاتف لإكمال الرحلة من موقعك فوراً، أو ابدأ من المحطة.
             </p>
             <div className="flex flex-col gap-2 pt-2">
               <button
@@ -1248,6 +1337,18 @@ export default function App() {
             if (patch.radioVolume !== undefined) {
               engineRef.current?.setRadioVolume(patch.radioVolume);
             }
+            if (
+              patch.licensePlateText !== undefined ||
+              patch.licensePlateStyle !== undefined ||
+              patch.windshieldCharm !== undefined
+            ) {
+              engineRef.current?.applyCustomization(
+                patch.licensePlateText ?? saveRef.current.licensePlateText,
+                patch.licensePlateStyle ?? saveRef.current.licensePlateStyle,
+                patch.windshieldCharm ?? saveRef.current.windshieldCharm,
+              );
+              engineRef.current?.audio.playChime('click');
+            }
             updateSave((prev) => ({ ...prev, ...patch }));
             if ((patch.timeOfDay || patch.weather) && hud.phase === 'title') {
               const v = VEHICLES[saveRef.current.selectedVehicle];
@@ -1268,6 +1369,11 @@ export default function App() {
             saveRef.current = fresh;
             setSave(fresh);
             engineRef.current?.syncEconomy(fresh.cash, fresh.debt);
+            engineRef.current?.applyCustomization(
+              fresh.licensePlateText,
+              fresh.licensePlateStyle,
+              fresh.windshieldCharm,
+            );
             const v = VEHICLES[fresh.selectedVehicle];
             const tx: TransmissionMode = v.isElectric
               ? 'auto'

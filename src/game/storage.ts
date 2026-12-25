@@ -1,4 +1,13 @@
-import { RADIO_STATIONS, RadioStationId, SaveState, VEHICLES } from './types';
+import {
+  LicensePlateStyle,
+  PLATE_STYLE_OPTIONS,
+  RADIO_STATIONS,
+  RadioStationId,
+  SaveState,
+  VEHICLES,
+  WINDSHIELD_CHARMS,
+  WindshieldCharmId,
+} from './types';
 
 const STORAGE_KEY = 'ala_al_khat_save_v3';
 
@@ -34,6 +43,9 @@ export const DEFAULT_SAVE: SaveState = {
   touchControls: 'auto',
   timeOfDay: 'morning',
   weather: 'clear',
+  licensePlateText: '6-1234-P',
+  licensePlateStyle: 'pal_green',
+  windshieldCharm: 'olive_tasbih',
 };
 
 export function loadSave(): SaveState {
@@ -100,6 +112,16 @@ export function loadSave(): SaveState {
         typeof parsed.radioVolume === 'number' && Number.isFinite(parsed.radioVolume)
           ? Math.min(1, Math.max(0, parsed.radioVolume))
           : DEFAULT_SAVE.radioVolume,
+      licensePlateText:
+        typeof parsed.licensePlateText === 'string' && parsed.licensePlateText.trim().length > 0
+          ? parsed.licensePlateText.trim().slice(0, 10)
+          : DEFAULT_SAVE.licensePlateText,
+      licensePlateStyle: PLATE_STYLE_OPTIONS.some((o) => o.id === parsed.licensePlateStyle)
+        ? (parsed.licensePlateStyle as LicensePlateStyle)
+        : DEFAULT_SAVE.licensePlateStyle,
+      windshieldCharm: WINDSHIELD_CHARMS.some((c) => c.id === parsed.windshieldCharm)
+        ? (parsed.windshieldCharm as WindshieldCharmId)
+        : DEFAULT_SAVE.windshieldCharm,
     };
   } catch {
     return {

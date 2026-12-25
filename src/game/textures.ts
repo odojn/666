@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LicensePlateStyle } from './types';
 
 function createCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
@@ -55,17 +56,40 @@ export interface TexturePack {
   makeCitySkylineTexture: (isNight: boolean, seed?: number) => THREE.CanvasTexture;
   makeDistanceGantrySign: (ar: string, he: string, en: string, km: number) => THREE.CanvasTexture;
   makeTunnelSign: (arName: string, lengthMeters: number) => THREE.CanvasTexture;
-  makeBillboard: (index: number) => THREE.CanvasTexture;
-  makeLicensePlate: (digits: string, isElectric?: boolean) => THREE.CanvasTexture;
+  makeNamedRoundaboutSign: (arName: string, enName?: string) => THREE.CanvasTexture;
+  makeCustomSign: (title: string, sub: string, bg: string, accent: string, textColor?: string) => THREE.CanvasTexture;
+  makeBillboard: (index: number, city?: 'qalqilya' | 'nablus' | 'general') => THREE.CanvasTexture;
+  makeLicensePlate: (digits: string, styleOrElectric?: boolean | LicensePlateStyle) => THREE.CanvasTexture;
   dispose: () => void;
 }
 
-const BILLBOARDS = [
-  { bg: '#7c2d12', accent: '#fbbf24', title: 'كنافة نابلسية أصلية', sub: 'سخنة على الفحم · البلد القديمة' },
-  { bg: '#14532d', accent: '#a3e635', title: 'زيت زيتون بلدي فاخر', sub: 'عصر بارد · من جبال فلسطين' },
+const GENERAL_BILLBOARDS = [
   { bg: '#1e3a5f', accent: '#38bdf8', title: 'مركز الصيانة والبنشر', sub: 'إطارات · غيار زيت · فحص كمبيوتر' },
-  { bg: '#3f2e21', accent: '#f59e0b', title: 'مقهى الدوار', sub: 'قهوة عربية بالهيل على الطريق' },
-  { bg: '#111827', accent: '#facc15', title: 'شركة النقل السريع', sub: 'رحلات يومية بين كافة المحافظات' },
+  { bg: '#3f2e21', accent: '#f59e0b', title: 'معصرة زيت الزيتون البلدية', sub: 'زيت بكر أصلي من أرض فلسطين' },
+  { bg: '#1f2937', accent: '#fbbf24', title: 'شركة النقل السريع', sub: 'رحلات مريحة بين مدن الضفة' },
+  { bg: '#14532d', accent: '#86efac', title: 'فواكه وخضار الضفة الطازجة', sub: 'من المزارع مباشرة إلى بيتك' },
+  { bg: '#312e81', accent: '#fde047', title: 'خدمات التأمين الشامل', sub: 'حماية كاملة للمركبات والسائقين' },
+  { bg: '#431407', accent: '#fb923c', title: 'استراحة المسافر والقهوة', sub: 'قهوة عربية · وجبات سريعة على الطريق' },
+];
+
+const NABLUS_BILLBOARDS = [
+  { bg: '#1e3a8a', accent: '#facc15', title: 'جامعة النجاح الوطنية', sub: 'نابلس · صرح العلم والتميز الفلسطيني' },
+  { bg: '#7f1d1d', accent: '#fde047', title: 'حلويات الأقصى — نابلس', sub: 'كنافة نابلسية أصلية على الفحم · وسط البلد' },
+  { bg: '#064e3b', accent: '#a3e635', title: 'صابون نابلسي — مصنع طوقان', sub: 'زيت زيتون بكر طبيعي 100% · تراث نابلس' },
+  { bg: '#0f172a', accent: '#38bdf8', title: 'مستشفى النجاح الوطني الجامعي', sub: 'نابلس · رعاية طبية متقدمة 24 ساعة' },
+  { bg: '#7c2d12', accent: '#fbbf24', title: 'مصنع الصفا للألبان', sub: 'شركة نابلسية رائدة · منتجات طازجة يومياً' },
+  { bg: '#3b0764', accent: '#facc15', title: 'مفروشات العمد — نابلس', sub: 'غرف نوم · صالونات فاخرة · المنطقة الشرقية' },
+  { bg: '#1e293b', accent: '#fb923c', title: 'شركة نابلس للحديد والألمنيوم', sub: 'مواد بناء وصناعة وطنية منذ عقود' },
+  { bg: '#0c4a6e', accent: '#7dd3fc', title: 'مثلجات العابد — نابلس', sub: 'بوظة ومثلجات عربية بطعم نابلس الأصيل' },
+];
+
+const QALQILYA_BILLBOARDS = [
+  { bg: '#7f1d1d', accent: '#fbbf24', title: 'حلويات أبو جبارة', sub: 'أشهى الكنافة والحلويات الشرقية · قلقيلية' },
+  { bg: '#1e3a8a', accent: '#fb923c', title: 'كنعان للنايلون والبلاستيك', sub: 'جملة ومفرق · تغليف وأكياس · قلقيلية' },
+  { bg: '#065f46', accent: '#facc15', title: 'سوبر ماركت الفردوس', sub: 'دوار شاهين · أسعار منافسة وجودة عالية' },
+  { bg: '#14532d', accent: '#86efac', title: 'حديقة الحيوانات الوطنية', sub: 'بجانب كراج الحديقة · أهلاً بكم في قلقيلية' },
+  { bg: '#431407', accent: '#fde047', title: 'مخابز ومعجنات قلقيلية', sub: 'خبز طازج وحلويات يومية على شارع نابلس' },
+  { bg: '#111827', accent: '#38bdf8', title: 'صيدلية الشفاء الحديثة', sub: 'خدمة 24 ساعة · وسط مدينة قلقيلية' },
 ];
 
 export function createTexturePack(maxAnisotropy: number): TexturePack {
@@ -454,42 +478,192 @@ export function createTexturePack(maxAnisotropy: number): TexturePack {
     return track(finalizeTexture(c, maxAnisotropy, 1, 1, true));
   };
 
-  const makeBillboard = (index: number) => {
-    const b = BILLBOARDS[index % BILLBOARDS.length];
+  const makeBillboard = (index: number, city: 'qalqilya' | 'nablus' | 'general' = 'general') => {
+    const list =
+      city === 'qalqilya'
+        ? QALQILYA_BILLBOARDS
+        : city === 'nablus'
+          ? NABLUS_BILLBOARDS
+          : GENERAL_BILLBOARDS;
+    const b = list[index % list.length];
     const [c, ctx] = createCanvas(512, 220);
     ctx.fillStyle = b.bg;
     ctx.fillRect(0, 0, 512, 220);
     ctx.strokeStyle = b.accent;
     ctx.lineWidth = 12;
     ctx.strokeRect(10, 10, 492, 200);
+    // Subtle decorative corner accents
+    ctx.fillStyle = b.accent;
+    ctx.fillRect(10, 10, 492, 16);
     ctx.fillStyle = b.accent;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = 'bold 44px Cairo, sans-serif';
-    ctx.fillText(b.title, 256, 86);
+    ctx.font = b.title.length > 20 ? 'bold 38px Cairo, sans-serif' : 'bold 46px Cairo, sans-serif';
+    ctx.fillText(b.title, 256, 92);
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 28px Cairo, sans-serif';
-    ctx.fillText(b.sub, 256, 148);
+    ctx.font = 'bold 26px Cairo, sans-serif';
+    ctx.fillText(b.sub, 256, 152);
     return track(finalizeTexture(c, maxAnisotropy, 1, 1, true));
   };
 
-  const makeLicensePlate = (digits: string, isElectric = false) => {
-    const [c, ctx] = createCanvas(256, 64);
-    ctx.fillStyle = isElectric ? '#e0f2fe' : '#f4f4f1';
-    ctx.fillRect(0, 0, 256, 64);
-    ctx.fillStyle = isElectric ? '#0284c7' : '#15803d';
-    ctx.fillRect(0, 0, 42, 64);
-    ctx.strokeStyle = isElectric ? '#0369a1' : '#166534';
+  const makeCustomSign = (
+    title: string,
+    sub: string,
+    bg: string,
+    accent: string,
+    textColor = '#f8fafc',
+  ) => {
+    const [c, ctx] = createCanvas(640, 200);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 640, 200);
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, 0, 640, 14);
+    ctx.fillRect(0, 186, 640, 14);
+    ctx.strokeStyle = textColor;
     ctx.lineWidth = 4;
-    ctx.strokeRect(2, 2, 252, 60);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 24px Changa, sans-serif';
+    ctx.strokeRect(12, 22, 616, 156);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(isElectric ? 'EV' : 'P', 21, 33);
-    ctx.fillStyle = isElectric ? '#0c4a6e' : '#14532d';
-    ctx.font = 'bold 30px Changa, sans-serif';
-    ctx.fillText(digits, 148, 34);
+    ctx.fillStyle = accent;
+    ctx.font = title.length > 20 ? 'bold 44px Cairo, sans-serif' : 'bold 54px Cairo, sans-serif';
+    ctx.fillText(title, 320, 78);
+    ctx.fillStyle = textColor;
+    ctx.font = 'bold 25px Cairo, sans-serif';
+    ctx.fillText(sub, 320, 140);
+    return track(finalizeTexture(c, maxAnisotropy, 1, 1, true));
+  };
+
+  const makeNamedRoundaboutSign = (arName: string, enName = 'Roundabout') => {
+    const [c, ctx] = createCanvas(512, 192);
+    ctx.fillStyle = '#14532d';
+    ctx.fillRect(0, 0, 512, 192);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(10, 10, 492, 172);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fde047';
+    ctx.font = 'bold 50px Cairo, sans-serif';
+    ctx.fillText(`⟳ ${arName}`, 256, 70);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 28px Changa, sans-serif';
+    ctx.fillText(enName, 256, 136);
+    return track(finalizeTexture(c, maxAnisotropy, 1, 1, true));
+  };
+
+  const makeLicensePlate = (digits: string, styleOrElectric: boolean | LicensePlateStyle = false) => {
+    const style: LicensePlateStyle =
+      typeof styleOrElectric === 'boolean'
+        ? styleOrElectric
+          ? 'pal_ev'
+          : 'pal_green'
+        : styleOrElectric;
+    const [c, ctx] = createCanvas(320, 80);
+
+    const palette: Record<
+      LicensePlateStyle,
+      { bg: string; strip: string; border: string; badge: string; badgeColor: string; text: string }
+    > = {
+      pal_green: {
+        bg: '#f4f4f1',
+        strip: '#15803d',
+        border: '#166534',
+        badge: 'P',
+        badgeColor: '#ffffff',
+        text: '#14532d',
+      },
+      pal_taxi: {
+        bg: '#15803d',
+        strip: '#0a0a0a',
+        border: '#dcfce7',
+        badge: 'P',
+        badgeColor: '#ffffff',
+        text: '#ffffff',
+      },
+      pal_ev: {
+        bg: '#e0f2fe',
+        strip: '#0284c7',
+        border: '#0369a1',
+        badge: 'EV',
+        badgeColor: '#ffffff',
+        text: '#0c4a6e',
+      },
+      vip_black: {
+        bg: '#111318',
+        strip: '#d97706',
+        border: '#f59e0b',
+        badge: 'VIP',
+        badgeColor: '#111318',
+        text: '#fde047',
+      },
+    };
+
+    const p = palette[style];
+    ctx.fillStyle = p.bg;
+    ctx.fillRect(0, 0, 320, 80);
+
+    const isTaxiFlag = style === 'pal_taxi';
+    if (isTaxiFlag) {
+      // Draw Palestinian flag inside left strip
+      const fx = 4;
+      const fy = 4;
+      const fw = 64;
+      const fh = 72;
+      const bandH = fh / 3;
+      ctx.fillStyle = '#0a0a0a';
+      ctx.fillRect(fx, fy, fw, bandH);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(fx, fy + bandH, fw, bandH);
+      ctx.fillStyle = '#16a34a';
+      ctx.fillRect(fx, fy + bandH * 2, fw, bandH);
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(fx + 32, fy + fh / 2);
+      ctx.lineTo(fx, fy + fh);
+      ctx.closePath();
+      ctx.fill();
+      // Crisp divider separating flag from green number area
+      ctx.fillStyle = '#dcfce7';
+      ctx.fillRect(fx + fw, 0, 3, 80);
+    } else {
+      ctx.fillStyle = p.strip;
+      ctx.fillRect(0, 0, 56, 80);
+    }
+
+    ctx.strokeStyle = p.border;
+    ctx.lineWidth = 5;
+    ctx.strokeRect(2.5, 2.5, 315, 75);
+
+    // Subtle mounting bolts
+    ctx.fillStyle =
+      style === 'vip_black' ? '#78716c' : isTaxiFlag ? '#e2e8f0' : '#9ca3af';
+    const boltLeftX = isTaxiFlag ? 82 : 72;
+    for (const [bx, by] of [
+      [boltLeftX, 16],
+      [300, 16],
+      [boltLeftX, 64],
+      [300, 64],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(bx, by, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (!isTaxiFlag) {
+      ctx.fillStyle = p.badgeColor;
+      ctx.font = 'bold 26px Changa, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(p.badge, 28, 42);
+    }
+
+    const cleanText = (digits || '6-1234-P').trim().slice(0, 10).toUpperCase();
+    ctx.fillStyle = p.text;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = cleanText.length > 8 ? 'bold 30px Changa, sans-serif' : 'bold 38px Changa, sans-serif';
+    ctx.fillText(cleanText, isTaxiFlag ? 194 : 188, 43);
     return track(finalizeTexture(c, maxAnisotropy, 1, 1, true));
   };
 
@@ -847,8 +1021,9 @@ export function createTexturePack(maxAnisotropy: number): TexturePack {
   const closedRoadSign = track(finalizeTexture(crc, maxAnisotropy, 1, 1, true));
 
   const makeComplexSign = (cityName: string) => {
+    const isQalqilya = cityName.includes('قلقيلية');
     const [c, ctx] = createCanvas(640, 200);
-    ctx.fillStyle = '#0f2942';
+    ctx.fillStyle = isQalqilya ? '#0b3d2e' : '#0f2942';
     ctx.fillRect(0, 0, 640, 200);
     ctx.fillStyle = '#facc15';
     ctx.fillRect(0, 0, 640, 14);
@@ -859,11 +1034,17 @@ export function createTexturePack(maxAnisotropy: number): TexturePack {
     ctx.fillStyle = '#fde047';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = 'bold 54px Cairo, sans-serif';
-    ctx.fillText(`مجمع ${cityName} المركزي`, 320, 78);
+    ctx.font = 'bold 48px Cairo, sans-serif';
+    ctx.fillText(isQalqilya ? 'كراج قلقيلية — كراج الحديقة' : `مجمع ${cityName} المركزي`, 320, 78);
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 26px Cairo, sans-serif';
-    ctx.fillText('مكتب السرفيس والتكاسي · CENTRAL TERMINAL', 320, 140);
+    ctx.font = 'bold 23px Cairo, sans-serif';
+    ctx.fillText(
+      isQalqilya
+        ? 'كراج كبير · حديقة الحيوانات الوطنية · سوبر ماركت الفردوس'
+        : 'مكتب السرفيس والتكاسي · CENTRAL TERMINAL',
+      320,
+      140,
+    );
     return track(finalizeTexture(c, maxAnisotropy, 1, 1, true));
   };
 
@@ -921,6 +1102,8 @@ export function createTexturePack(maxAnisotropy: number): TexturePack {
     makeNamedCheckpointSign,
     makeSideRoadSign,
     makeSpeedLimitSign,
+    makeNamedRoundaboutSign,
+    makeCustomSign,
     makeBillboard,
     makeLicensePlate,
     dispose: () => {

@@ -38,6 +38,7 @@ import {
   PASSENGER_TYPE_LIST,
   PASSENGER_TYPES,
   PassengerType,
+  PLATE_STYLE_OPTIONS,
   RideRequest,
   SaveState,
   TimeOfDay,
@@ -48,6 +49,7 @@ import {
   VehicleId,
   VEHICLES,
   WeatherMode,
+  WINDSHIELD_CHARMS,
 } from '../game/types';
 
 interface Props {
@@ -68,7 +70,16 @@ interface Props {
     patch: Partial<
       Pick<
         SaveState,
-        'soundEnabled' | 'radioEnabled' | 'radioStation' | 'radioVolume' | 'touchControls' | 'timeOfDay' | 'weather'
+        | 'soundEnabled'
+        | 'radioEnabled'
+        | 'radioStation'
+        | 'radioVolume'
+        | 'touchControls'
+        | 'timeOfDay'
+        | 'weather'
+        | 'licensePlateText'
+        | 'licensePlateStyle'
+        | 'windshieldCharm'
       >
     >,
   ) => void;
@@ -1131,6 +1142,144 @@ export function GarageMapModal({
                     </div>
                   );
                 })}
+              </div>
+
+              {/* Custom License Plate & Windshield Hanging Charm Studio */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {/* License Plate Customizer */}
+                <div className="p-4 rounded-xl bg-[#1a1f28] border border-white/10 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold text-white text-sm sm:text-base">تخصيص لوحة الأرقام</h3>
+                      <p className="text-[11px] text-[#9ca3af]">تظهر فوراً على مقدمة ومؤخرة السيارة</p>
+                    </div>
+                    {(() => {
+                      const st = PLATE_STYLE_OPTIONS.find((o) => o.id === save.licensePlateStyle) ?? PLATE_STYLE_OPTIONS[0];
+                      return (
+                        <div
+                          dir="ltr"
+                          className={`flex items-center overflow-hidden rounded-md border-2 ${st.borderClass} ${st.bgClass} shadow-md h-9 min-w-[146px]`}
+                        >
+                          <div className={`${st.stripClass} h-full ${st.id === 'pal_taxi' ? 'w-10 border-r border-[#dcfce7]' : 'w-8'} flex items-center justify-center text-[11px] font-black text-white shrink-0`}>
+                            {st.id === 'pal_taxi' ? (
+                              <svg viewBox="0 0 36 24" preserveAspectRatio="none" className="w-full h-full">
+                                <rect width="36" height="8" y="0" fill="#0a0a0a" />
+                                <rect width="36" height="8" y="8" fill="#ffffff" />
+                                <rect width="36" height="8" y="16" fill="#16a34a" />
+                                <polygon points="0,0 16,12 0,24" fill="#dc2626" />
+                              </svg>
+                            ) : (
+                              st.badge
+                            )}
+                          </div>
+                          <div className={`flex-1 text-center px-2 font-display text-sm font-black tracking-wider ${st.textClass}`}>
+                            {(save.licensePlateText || '6-1234-P').toUpperCase()}
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      maxLength={10}
+                      dir="ltr"
+                      value={save.licensePlateText}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          licensePlateText: e.target.value.replace(/[^a-zA-Z0-9\-\s]/g, '').slice(0, 10),
+                        })
+                      }
+                      placeholder="6-1234-P"
+                      className="flex-1 min-w-[140px] px-3 py-2 rounded-lg bg-[#101319] border border-white/15 text-white font-display text-sm tracking-widest text-center uppercase focus:outline-none focus:border-amber-400"
+                    />
+                    {['6-1234-P', '05-999-A', 'VIP-777', 'NABLUS'].map((preset) => (
+                      <button
+                        key={preset}
+                        onClick={() => onUpdateSettings({ licensePlateText: preset })}
+                        className="px-2.5 py-2 rounded-lg bg-white/8 hover:bg-white/15 text-[11px] font-bold text-[#e5e7eb] tabular-nums transition-colors"
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {PLATE_STYLE_OPTIONS.map((opt) => {
+                      const active = save.licensePlateStyle === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          onClick={() => onUpdateSettings({ licensePlateStyle: opt.id })}
+                          className={`p-2 rounded-lg border text-right transition-colors ${
+                            active
+                              ? 'bg-amber-400/15 border-amber-400 text-amber-200'
+                              : 'bg-[#12161d] border-white/10 text-[#cbd5e1] hover:border-white/25'
+                          }`}
+                        >
+                          <div
+                            dir="ltr"
+                            className={`flex items-center overflow-hidden rounded border ${opt.borderClass} ${opt.bgClass} h-5 mb-1.5`}
+                          >
+                            <div className={`${opt.stripClass} h-full ${opt.id === 'pal_taxi' ? 'w-6 border-r border-[#dcfce7]' : 'w-4'} flex items-center justify-center text-[7px] font-black text-white shrink-0`}>
+                              {opt.id === 'pal_taxi' ? (
+                                <svg viewBox="0 0 36 24" preserveAspectRatio="none" className="w-full h-full">
+                                  <rect width="36" height="8" y="0" fill="#0a0a0a" />
+                                  <rect width="36" height="8" y="8" fill="#ffffff" />
+                                  <rect width="36" height="8" y="16" fill="#16a34a" />
+                                  <polygon points="0,0 16,12 0,24" fill="#dc2626" />
+                                </svg>
+                              ) : (
+                                opt.badge
+                              )}
+                            </div>
+                            <span className={`flex-1 text-center text-[8px] font-black ${opt.textClass}`}>888</span>
+                          </div>
+                          <div className="text-[11px] font-bold truncate">{opt.label}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Windshield Hanging Charms & Medallions */}
+                <div className="p-4 rounded-xl bg-[#1a1f28] border border-white/10 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold text-white text-sm sm:text-base">تعليقات وميداليات الزجاج الأمامي</h3>
+                      <p className="text-[11px] text-[#9ca3af]">تتأرجح بفيزياء واقعية أسفل المرآة في الكاميرا الداخلية [C]</p>
+                    </div>
+                    <div className="flex flex-col items-center shrink-0">
+                      <div className="w-10 h-2 rounded-sm bg-[#2b313c] border border-white/15" />
+                      <div className="w-px h-3 bg-amber-300/70" />
+                      <span className="text-xl leading-none">
+                        {(WINDSHIELD_CHARMS.find((c) => c.id === save.windshieldCharm) ?? WINDSHIELD_CHARMS[0]).icon}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                    {WINDSHIELD_CHARMS.map((charm) => {
+                      const active = save.windshieldCharm === charm.id;
+                      return (
+                        <button
+                          key={charm.id}
+                          onClick={() => onUpdateSettings({ windshieldCharm: charm.id })}
+                          className={`p-2.5 rounded-lg border text-right transition-colors ${
+                            active
+                              ? 'bg-emerald-500/18 border-emerald-400 text-emerald-200'
+                              : 'bg-[#12161d] border-white/10 text-[#cbd5e1] hover:border-white/25'
+                          }`}
+                        >
+                          <div className={`text-lg leading-none mb-1 ${charm.accentClass}`}>{charm.icon}</div>
+                          <div className="text-[11px] font-bold truncate">{charm.label}</div>
+                          <div className="text-[9.5px] text-[#9ca3af] truncate mt-0.5">{charm.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </div>
           )}

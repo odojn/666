@@ -728,6 +728,71 @@ export class GameAudio {
     osc.stop(now + 0.36);
   }
 
+  public playDoorSound(kind: 'open' | 'close'): void {
+    if (!this.ctx || !this.masterGain || !this.enabled) return;
+    const now = this.ctx.currentTime;
+    if (kind === 'open') {
+      // Crisp metallic latch click + light release
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(620, now);
+      osc.frequency.exponentialRampToValueAtTime(240, now + 0.055);
+      g.gain.setValueAtTime(0.09, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.075);
+
+      if (this.noiseBuffer) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1700, now + 0.025);
+        bp.Q.value = 2.6;
+        const ng = this.ctx.createGain();
+        ng.gain.setValueAtTime(0.08, now + 0.025);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        src.connect(bp);
+        bp.connect(ng);
+        ng.connect(this.masterGain);
+        src.start(now + 0.025);
+        src.stop(now + 0.12);
+      }
+    } else {
+      // Solid damped car-door close thud
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(138, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.14);
+      g.gain.setValueAtTime(0.24, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.18);
+
+      if (this.noiseBuffer) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(480, now);
+        const ng = this.ctx.createGain();
+        ng.gain.setValueAtTime(0.16, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        src.connect(lp);
+        lp.connect(ng);
+        ng.connect(this.masterGain);
+        src.start(now);
+        src.stop(now + 0.13);
+      }
+    }
+  }
+
   public dispose(): void {
     this.radioSynth.dispose();
     this.setHorn(false);

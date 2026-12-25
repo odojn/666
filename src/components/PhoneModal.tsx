@@ -147,7 +147,7 @@ export function PhoneModal({
         {/* Response screen */}
         {reply && (
           <div
-            className={`mt-3 p-3 rounded-xl border text-xs font-semibold leading-relaxed ${
+            className={`mt-3 p-3 rounded-xl border text-xs font-semibold leading-relaxed space-y-2.5 ${
               reply.tone === 'good'
                 ? 'bg-[#12271e] border-emerald-400/40 text-emerald-200'
                 : reply.tone === 'warn'
@@ -155,7 +155,13 @@ export function PhoneModal({
                   : 'bg-[#1a1f28] border-white/15 text-white'
             }`}
           >
-            {reply.text}
+            <div>{reply.text}</div>
+            <button
+              onClick={onClose}
+              className="w-full py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#121418] font-bold text-xs transition-colors"
+            >
+              إكمال الرحلة الآن
+            </button>
           </div>
         )}
       </div>

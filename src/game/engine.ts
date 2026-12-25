@@ -3,32 +3,53 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GameAudio } from './audio';
 import { attachGlbInto, configureGlbRenderer, preloadAllGlbModels } from './glbAssets';
 import {
+  AnimatedPassengerRig,
+  buildAlFirdawsSupermarket,
+  buildAlMurabiteenSchool,
+  buildAnimatedLedScreen,
+  buildAnimatedPassenger,
+  buildBankBuilding,
   buildBillboard,
   buildCheckpoint,
+  buildCitrusTree,
   buildCityArch,
+  buildCityCafeSet,
+  buildCityLandmark,
   buildClosedRoadblock,
   buildCypressTree,
   buildDropoffStation,
+  buildFamilyDiwan,
+  buildFarawlaDrinksShop,
   buildFuelStation,
   buildGiantSpeedSign,
+  buildGoldenDomeUniversity,
   buildHighwaySign,
+  buildHillsideSettlement,
   buildKmPost,
   buildLimestoneHouse,
+  buildMedianSegment,
+  buildOliveCafe,
   buildOliveTree,
   buildPickupStop,
   buildPlayerTaxi,
   buildPoliceCar,
+  buildQalqilyaDirectionalGantry,
+  buildQalqilyaStorefront,
+  buildQalqilyaZoo,
   buildRoundabout,
   buildStoneTerraceWall,
   buildStreetLamp,
   buildTrafficCar,
   buildTrafficLight,
+  buildVillageCluster,
+  buildWindshieldCharm,
   CheckpointRig,
   PickupStopRig,
   PlayerTaxiRig,
   PoliceCarRig,
   TrafficKind,
   TrafficLightRig,
+  updatePassengerPose,
 } from './models';
 import { LANE_OFFSET, ROAD_HALF_WIDTH, RoadSample, RouteGeometry } from './route';
 import { createTexturePack, TexturePack } from './textures';
@@ -42,10 +63,13 @@ import {
   getEffectiveStats,
   getRoutesFrom,
   HudSnapshot,
+  LicensePlateStyle,
   LiveChallenge,
   LiveMapData,
   LoanPaymentRecord,
   PASSENGER_TYPES,
+  PassengerStage,
+  PassengerType,
   RADIO_CHATTER_LINES,
   RADIO_STATIONS,
   RadioStationId,
@@ -56,7 +80,29 @@ import {
   UpgradeKey,
   VehicleSpec,
   WeatherMode,
+  WindshieldCharmId,
 } from './types';
+
+interface TransferActor {
+  rig: AnimatedPassengerRig;
+  startX: number;
+  startY: number;
+  startZ: number;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  delay: number;
+  walkDur: number;
+  doorDur: number;
+  doorZ: number;
+  mode: 'enter' | 'exit';
+  done: boolean;
+  counted: boolean;
+  walkPhase: number;
+  shirtColor: number;
+  headStyle: 'kuffiyeh' | 'hijab' | 'hair_dark' | 'hair_brown' | 'cap';
+  hasBag: boolean;
+}
 
 interface TrafficCar {
   mesh: THREE.Group;
@@ -101,6 +147,17 @@ interface PolicePatrol {
   speed: number;
   direction: 1 | -1;
   ticketCooldown: number;
+  hitCooldown: number;
+}
+
+interface SolidParkedVehicle {
+  s: number;
+  lateral: number;
+  halfWidth: number;
+  halfLength: number;
+  hitCooldown: number;
+  label: string;
+  policeRig?: PoliceCarRig;
 }
 
 interface DustParticle {
@@ -287,6 +344,7 @@ export class TaxiGameEngine {
   private trafficLightRigs: TrafficLightRig[] = [];
   private traffic: TrafficCar[] = [];
   private police: PolicePatrol[] = [];
+  private solidParkedVehicles: SolidParkedVehicle[] = [];
   private roadTokens: RoadToken[] = [];
   private dustPool: DustParticle[] = [];
   private sparkPool: SparkParticle[] = [];
@@ -369,7 +427,35 @@ export class TaxiGameEngine {
   private nearFuelStation = false;
   private nearPickupStop = false;
   private pickupWaitingCount = 0;
-  private currentPassengers = 4;
+  private currentPassengers = 0;
+  private passengerStage: PassengerStage = 'waiting_origin';
+  private originPickupS = 26;
+  private originPickupPad: THREE.Mesh | null = null;
+  private originPassengers: TransferActor[] = [];
+  private transferActors: TransferActor[] = [];
+  private transferElapsed = 0;
+  private transferDuration = 2.4;
+  private transferDoorClosed = false;
+  private deliveredPassengersCount = 0;
+  private transferSourceStopIdx = -1;
+  private transferRoadsideBonus = 0;
+  private transferCamBlend = 0;
+  private warnedMissedOrigin = false;
+  private lastPaxPalette: {
+    shirtColor: number;
+    headStyle: 'kuffiyeh' | 'hijab' | 'hair_dark' | 'hair_brown' | 'cap';
+    hasBag: boolean;
+  }[] = [];
+  private cityPedestrians: {
+    rig: AnimatedPassengerRig;
+    s: number;
+    off: number;
+    dir: 1 | -1;
+    speed: number;
+    minS: number;
+    maxS: number;
+    phase: number;
+  }[] = [];
   private pickupsCount = 0;
   private pickupBonus = 0;
   private nearDropoffBay = false;
@@ -399,6 +485,22 @@ export class TaxiGameEngine {
   private currentWeather: WeatherMode = 'clear';
   private inTunnel = false;
   private rainStrength = 0;
+
+  // Live animated LED billboard screen state (Qalqilya city boulevard)
+  private ledCanvas: HTMLCanvasElement | null = null;
+  private ledCtx: CanvasRenderingContext2D | null = null;
+  private ledTexture: THREE.CanvasTexture | null = null;
+  private ledAnimTimer = 0;
+  private ledActive = false;
+
+  // Player customization (persisted in SaveState)
+  private plateText = '6-1234-P';
+  private plateStyle: LicensePlateStyle = 'pal_green';
+  private windshieldCharm: WindshieldCharmId = 'olive_tasbih';
+  private charmSwayX = 0;
+  private charmSwayXVel = 0;
+  private charmSwayZ = 0;
+  private charmSwayZVel = 0;
 
   // Exciting arcade-sim gameplay loops: Turbo, Near-Miss Combos, Golden Tokens & Live Challenges
   private turboCharge = 100;
@@ -1132,33 +1234,72 @@ export class TaxiGameEngine {
     }
   }
 
-  // Phone Services!
+  // Phone Services — calling police or ambulance dispatches real solid vehicles & lets you CONTINUE the trip!
   public callPoliceForAccident(): { ok: boolean; message: string; atFault?: boolean } {
     this.audio.playPhoneRing();
+    this.audio.playSiren();
+
+    // Always allow stabilizing a wrecked car after police report so player can keep driving!
+    const wasWrecked = this.phase === 'wrecked';
+    if (wasWrecked) {
+      this.health = Math.max(this.health, this.activeStats.maxHealth * 0.55);
+      this.phase = 'playing';
+      this.lastTimestamp = performance.now();
+    }
+
+    // Spawn a real solid dispatched police cruiser arriving safely on the shoulder beside you!
+    if (this.routeGeo) {
+      const pS = Math.min(this.routeGeo.length - 12, this.s + 7.5);
+      const pSamp = this.routeGeo.sampleAt(pS, _tSample);
+      const pOff = this.lateral < 0 ? -Math.min(ROAD_HALF_WIDTH - 1.2, Math.abs(this.lateral) + 3.4) : Math.min(ROAD_HALF_WIDTH - 1.2, this.lateral + 3.5);
+      const pRig = buildPoliceCar(this.textures);
+      pRig.group.position.set(pSamp.x + pSamp.rightX * pOff, pSamp.y, pSamp.z + pSamp.rightZ * pOff);
+      pRig.group.rotation.y = pSamp.heading - (pOff >= 0 ? 0.14 : -0.14);
+      this.worldGroup.add(pRig.group);
+      this.solidParkedVehicles.push({
+        s: pS,
+        lateral: pOff,
+        halfWidth: 1.02,
+        halfLength: 2.38,
+        hitCooldown: 0.9,
+        label: 'دورية الشرطة',
+        policeRig: pRig,
+      });
+    }
+
     if (!this.activeAccident || !this.activeAccident.active) {
-      return { ok: false, message: 'لا يوجد حادث نشط حالياً للتبليغ عنه.' };
+      const msg = wasWrecked
+        ? 'حضرت دورية الشرطة وتم تأمين الطريق — يمكنك الآن إكمال الرحلة!'
+        : 'وصلت دورية الشرطة بالقرب منك لتأمين الطريق — تقدر تكمل رحلتك بأمان.';
+      this.showToast(msg, 'good', 3.8);
+      this.emitHud();
+      return { ok: true, message: msg };
     }
     if (this.activeAccident.reportedPolice) {
-      return { ok: false, message: 'تم استدعاء الشرطة وتسجيل هذا الحادث مسبقاً.' };
+      const msg = 'الشرطة موجودة وسجلت الحادث — يمكنك إغلاق الهاتف وإكمال رحلتك.';
+      this.showToast(msg, 'info', 3.2);
+      this.emitHud();
+      return { ok: true, message: msg };
     }
     this.activeAccident.reportedPolice = true;
-    this.audio.playSiren();
     if (this.activeAccident.playerAtFault) {
       const fine = this.activeAccident.fineAmount;
       const res = this.callbacks.onFineIssued(fine, 'حادث سير — الحق عليك');
       this.finesTotal += fine;
       const msg =
         res.addedToDebt > 0
-          ? `قررت الشرطة أن الحق عليك! مخالفة ${fine} ₪ (تم تسجيل ${res.addedToDebt} ₪ دين عليك).`
-          : `قررت الشرطة أن الحق عليك! تم خصم مخالفة ${fine} ₪.`;
-      this.showToast(msg, 'warn', 4.0);
+          ? `حضرت الشرطة: الحق عليك! مخالفة ${fine} ₪ (دين ${res.addedToDebt} ₪). تقدر تكمل رحلتك الآن!`
+          : `حضرت الشرطة: الحق عليك! خُصمت مخالفة ${fine} ₪. تقدر تكمل رحلتك الآن!`;
+      this.activeAccident = null;
+      this.showToast(msg, 'warn', 4.2);
       this.emitHud();
       return { ok: true, message: msg, atFault: true };
     } else {
       const comp = this.activeAccident.compensation;
       this.callbacks.onCashCredit(comp, 'تعويض حادث سير');
-      const msg = `الحمد لله — الحق ليس عليك! حصلت على تعويض تأمين بقيمة +${comp} ₪.`;
-      this.showToast(msg, 'good', 4.0);
+      const msg = `حضرت الشرطة: الحق ليس عليك! تعويض +${comp} ₪ — يمكنك إكمال رحلتك الآن!`;
+      this.activeAccident = null;
+      this.showToast(msg, 'good', 4.2);
       this.audio.playChime('arrive');
       this.emitHud();
       return { ok: true, message: msg, atFault: false };
@@ -1167,19 +1308,25 @@ export class TaxiGameEngine {
 
   public callAmbulance(): { ok: boolean; message: string } {
     this.audio.playPhoneRing();
-    if (!this.activeAccident || !this.activeAccident.active) {
-      return { ok: false, message: 'لا توجد إصابات طارئة حالياً.' };
+    if (this.activeAccident?.calledAmbulance && this.phase === 'playing') {
+      return { ok: true, message: 'الإسعاف موجود وتم الاطمئنان على الركاب — تقدر تكمل رحلتك الآن.' };
     }
-    if (this.activeAccident.calledAmbulance) {
-      return { ok: false, message: 'الإسعاف وصل وتم الاطمئنان على الركاب.' };
+    if (this.activeAccident) {
+      this.activeAccident.calledAmbulance = true;
     }
-    this.activeAccident.calledAmbulance = true;
+    const wasWrecked = this.phase === 'wrecked';
+    if (wasWrecked) {
+      this.health = Math.max(this.health, this.activeStats.maxHealth * 0.6);
+      this.phase = 'playing';
+      this.lastTimestamp = performance.now();
+    }
     this.patience = Math.min(100, this.patience + 28);
     this.audio.playSiren();
     if (this.routeGeo) {
-      const ambSamp = this.routeGeo.sampleAt(Math.min(this.routeGeo.length, this.s + 6.5), _tSample);
+      const ambS = Math.min(this.routeGeo.length - 12, this.s + 6.5);
+      const ambSamp = this.routeGeo.sampleAt(ambS, _tSample);
       const ambMesh = buildTrafficCar('ambulance', 0xf8fafc, this.textures);
-      const ambOff = Math.min(ROAD_HALF_WIDTH - 0.8, this.lateral + 3.2);
+      const ambOff = Math.min(ROAD_HALF_WIDTH - 1.15, this.lateral + 3.45);
       ambMesh.position.set(
         ambSamp.x + ambSamp.rightX * ambOff,
         ambSamp.y,
@@ -1187,9 +1334,22 @@ export class TaxiGameEngine {
       );
       ambMesh.rotation.y = ambSamp.heading - 0.1;
       this.worldGroup.add(ambMesh);
+      this.solidParkedVehicles.push({
+        s: ambS,
+        lateral: ambOff,
+        halfWidth: 1.12,
+        halfLength: 3.1,
+        hitCooldown: 0.9,
+        label: 'سيارة الإسعاف',
+      });
     }
-    const msg = 'وصلت سيارة الإسعاف بجانبك واطمأنت على سلامة الركاب (+28% رضا).';
-    this.showToast(msg, 'good', 3.6);
+    if (this.activeAccident && this.activeAccident.reportedPolice) {
+      this.activeAccident = null;
+    }
+    const msg = wasWrecked
+      ? 'وصل الإسعاف وأسعف الركاب وجهز السيارة — يمكنك الآن إكمال الرحلة!'
+      : 'وصلت سيارة الإسعاف بجانبك (+28% رضا الركاب) — تقدر تكمل رحلتك بأمان.';
+    this.showToast(msg, 'good', 4.0);
     this.emitHud();
     return { ok: true, message: msg };
   }
@@ -1204,9 +1364,10 @@ export class TaxiGameEngine {
     this.fuelLiters = Math.min(this.activeStats.fuelCapacity, this.fuelLiters + this.activeStats.fuelCapacity * 0.65);
     this.audio.playChime('fuel');
     if (this.routeGeo && !isEv) {
-      const tSamp = this.routeGeo.sampleAt(Math.min(this.routeGeo.length, this.s + 8.5), _tSample);
+      const tS = Math.min(this.routeGeo.length - 12, this.s + 8.5);
+      const tSamp = this.routeGeo.sampleAt(tS, _tSample);
       const serviceTruck = buildTrafficCar('delivery_truck', 0xd97706, this.textures);
-      const tOff = Math.min(ROAD_HALF_WIDTH + 1.2, this.lateral + 3.6);
+      const tOff = Math.min(ROAD_HALF_WIDTH + 1.0, this.lateral + 3.8);
       serviceTruck.position.set(
         tSamp.x + tSamp.rightX * tOff,
         tSamp.y,
@@ -1214,6 +1375,14 @@ export class TaxiGameEngine {
       );
       serviceTruck.rotation.y = tSamp.heading;
       this.worldGroup.add(serviceTruck);
+      this.solidParkedVehicles.push({
+        s: tS,
+        lateral: tOff,
+        halfWidth: 1.32,
+        halfLength: 3.9,
+        hitCooldown: 0.9,
+        label: 'شاحنة الوقود',
+      });
     }
     if (this.phase === 'out_of_fuel') {
       this.phase = 'playing';
@@ -1402,7 +1571,16 @@ export class TaxiGameEngine {
     this.trafficLightRigs = [];
     this.traffic = [];
     this.police = [];
+    this.solidParkedVehicles = [];
     this.tunnelRanges = [];
+    this.originPickupPad = null;
+    this.originPassengers = [];
+    this.transferActors = [];
+    this.lastPaxPalette = [];
+    this.cityPedestrians = [];
+    this.ledActive = false;
+    this.transferSourceStopIdx = -1;
+    this.transferCamBlend = 0;
   }
 
   private buildTripScene(
@@ -1419,7 +1597,7 @@ export class TaxiGameEngine {
     this.activeStats = getEffectiveStats(vehicle, upgrades);
     this.routeGeo = new RouteGeometry(trip.route);
 
-    this.s = 22;
+    this.s = 9;
     this.lateral = LANE_OFFSET;
     this.speed = 0;
     this.steerAngle = 0;
@@ -1449,7 +1627,17 @@ export class TaxiGameEngine {
     this.nearFuelStation = false;
     this.nearPickupStop = false;
     this.pickupWaitingCount = 0;
-    this.currentPassengers = Math.min(vehicle.seats, Math.max(1, trip.passengers));
+    this.currentPassengers = 0;
+    this.passengerStage = 'waiting_origin';
+    this.originPickupS = 26;
+    this.transferElapsed = 0;
+    this.transferDuration = 2.4;
+    this.transferDoorClosed = false;
+    this.deliveredPassengersCount = 0;
+    this.transferSourceStopIdx = -1;
+    this.transferRoadsideBonus = 0;
+    this.transferCamBlend = 0;
+    this.warnedMissedOrigin = false;
     this.pickupsCount = 0;
     this.pickupBonus = 0;
     this.nearDropoffBay = false;
@@ -1478,7 +1666,9 @@ export class TaxiGameEngine {
     this.challengeOvertakeProgress = 0;
     // Office dispatch radio greeting already plays immediately on click — next chatter in ~24s
     this.radioTimer = 22 + Math.random() * 12;
-    this.radioBanner = `مخشير المكتب: أهلاً بك يا معلم في مجمع ${CITIES[trip.route.from].name} — كل شي محفوظ والبنزين فل، توكل على الله!`;
+    const fromLabel =
+      trip.route.from === 'qalqilya' ? 'كراج الحديقة — قلقيلية' : `مجمع ${CITIES[trip.route.from].name}`;
+    this.radioBanner = `مخشير المكتب: أهلاً بك يا معلم في ${fromLabel} — تقدّم وقف عند الركاب لتحميلهم!`;
     this.radioBannerTtl = 5.5;
 
     // Always start with FULL tank/battery ready for the trip
@@ -1507,13 +1697,84 @@ export class TaxiGameEngine {
     startSign.rotation.y = startSample.heading + Math.PI;
     this.worldGroup.add(startSign);
 
-    // Departure Central Taxi Complex (right beside starting bay!)
+    // Departure Central Taxi Complex (shifted cleanly outside widened ROAD_HALF_WIDTH = 8.6!)
     const fromCity = CITIES[trip.route.from];
-    const depComplexSample = this.routeGeo.sampleAt(18);
+    const depComplexSample = this.routeGeo.sampleAt(this.originPickupS);
     const depComplex = buildDropoffStation(this.textures, fromCity.name);
-    depComplex.position.set(depComplexSample.x, depComplexSample.y, depComplexSample.z);
+    const bayShift = 2.2;
+    depComplex.position.set(
+      depComplexSample.x + depComplexSample.rightX * bayShift,
+      depComplexSample.y,
+      depComplexSample.z + depComplexSample.rightZ * bayShift,
+    );
     depComplex.rotation.y = depComplexSample.heading;
     this.worldGroup.add(depComplex);
+
+    // Emerald pickup bay glow pad marking exact boarding zone at departure terminal
+    const pickupPad = new THREE.Mesh(
+      new THREE.PlaneGeometry(5.6, 17),
+      new THREE.MeshBasicMaterial({
+        color: 0x10b981,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      }),
+    );
+    pickupPad.rotation.order = 'YXZ';
+    pickupPad.rotation.set(-Math.PI / 2, depComplexSample.heading, 0);
+    pickupPad.position.set(
+      depComplexSample.x + depComplexSample.rightX * LANE_OFFSET,
+      depComplexSample.y + 0.06,
+      depComplexSample.z + depComplexSample.rightZ * LANE_OFFSET,
+    );
+    this.originPickupPad = pickupPad;
+    this.worldGroup.add(pickupPad);
+
+    // Spawn real articulated waiting passengers right on the departure terminal edge!
+    const originWaitCount = Math.min(vehicle.seats, Math.max(1, trip.passengers));
+    this.originPassengers = [];
+    this.lastPaxPalette = [];
+    for (let i = 0; i < originWaitCount; i++) {
+      const style = this.buildPassengerAppearance(trip.passengerType, i);
+      const rig = buildAnimatedPassenger({
+        shirtColor: style.shirtColor,
+        headStyle: style.headStyle,
+        hasBag: style.hasBag,
+        scale: 0.96 + (i % 2) * 0.05,
+      });
+      const ps = this.originPickupS - ((originWaitCount - 1) * 0.72) + i * 1.44;
+      const pSamp = this.routeGeo.sampleAt(ps, _tSample);
+      const pOff = 12.85; // Exact edge of raised terminal platform with widened 8.6m road
+      const wx = pSamp.x + pSamp.rightX * pOff;
+      const wz = pSamp.z + pSamp.rightZ * pOff;
+      const wy = pSamp.y + 0.36;
+      rig.root.position.set(wx, wy, wz);
+      // Face toward the road / approaching taxi (-right direction)
+      rig.root.rotation.y = Math.atan2(-pSamp.rightX, -pSamp.rightZ);
+      updatePassengerPose(rig, 'idle_wave', i * 1.3);
+      this.worldGroup.add(rig.root);
+      this.lastPaxPalette.push(style);
+      this.originPassengers.push({
+        rig,
+        startX: wx,
+        startY: wy,
+        startZ: wz,
+        targetX: wx,
+        targetY: wy,
+        targetZ: wz,
+        delay: i * 0.58,
+        walkDur: 1.45,
+        doorDur: 0.55,
+        doorZ: i % 2 === 0 ? -0.35 : 0.28,
+        mode: 'enter',
+        done: false,
+        counted: false,
+        walkPhase: i * 0.9,
+        shirtColor: style.shirtColor,
+        headStyle: style.headStyle,
+        hasBag: style.hasBag,
+      });
+    }
 
     // Bigger Departure City Cluster (with shops & multi-row blocks!)
     const depArchSample = this.routeGeo.sampleAt(68);
@@ -1522,9 +1783,22 @@ export class TaxiGameEngine {
     depArch.rotation.y = depArchSample.heading;
     this.worldGroup.add(depArch);
 
-    this.populateCitySkyline(this.routeGeo, 0, 140, 20, true);
+    // Qalqilya iconic Departure Landmarks: National Zoo beside كراج الحديقة الكبير + Olive Café + corridor!
+    if (trip.route.from === 'qalqilya') {
+      this.placeQalqilyaCityLandmarks(this.routeGeo, 34, 216, 216);
+      this.populateCitySkyline(this.routeGeo, 0, 495, 42, true);
+    } else {
+      // Signature 3D Landmark for the departure city!
+      const depMarkSamp = this.routeGeo.sampleAt(88, _tSample);
+      const depMark = buildCityLandmark(fromCity.id, this.textures);
+      const depMarkOff = -(ROAD_HALF_WIDTH + 9.2);
+      depMark.position.set(depMarkSamp.x + depMarkSamp.rightX * depMarkOff, depMarkSamp.y, depMarkSamp.z + depMarkSamp.rightZ * depMarkOff);
+      depMark.rotation.y = depMarkSamp.heading;
+      this.worldGroup.add(depMark);
+      this.populateCitySkyline(this.routeGeo, 0, 140, 20, true);
+    }
 
-    // Deeper Destination City Boulevard! City arch marks entrance, then ~300m of dense city streets lead to central station!
+    // Deeper Destination City Boulevard! City arch marks entrance, then wide streets lead to central station!
     const archSample = this.routeGeo.sampleAt(this.routeGeo.cityStartS);
     const arrivalArch = buildCityArch(destCity.name, destCity.heName, destCity.enName, this.textures);
     arrivalArch.position.set(archSample.x, archSample.y, archSample.z);
@@ -1533,25 +1807,62 @@ export class TaxiGameEngine {
 
     const dropoffSample = this.routeGeo.sampleAt(this.routeGeo.dropoffS);
     const dropoff = buildDropoffStation(this.textures, destCity.name);
-    dropoff.position.set(dropoffSample.x, dropoffSample.y, dropoffSample.z);
+    dropoff.position.set(
+      dropoffSample.x + dropoffSample.rightX * bayShift,
+      dropoffSample.y,
+      dropoffSample.z + dropoffSample.rightZ * bayShift,
+    );
     dropoff.rotation.y = dropoffSample.heading;
     this.worldGroup.add(dropoff);
 
-    // Standby real 3D ambulance parked near destination city entrance!
-    const cityAmbSamp = this.routeGeo.sampleAt(this.routeGeo.cityStartS + 26, _tSample);
+    // Qalqilya iconic Arrival Landmarks vs signature landmark for EVERY destination city!
+    if (trip.route.to === 'qalqilya') {
+      this.placeQalqilyaCityLandmarks(
+        this.routeGeo,
+        this.routeGeo.dropoffS - 18,
+        this.routeGeo.length - 180,
+        this.routeGeo.length - 180,
+      );
+    } else {
+      const destMarkSamp = this.routeGeo.sampleAt(this.routeGeo.cityStartS + 68, _tSample);
+      const destMark = buildCityLandmark(destCity.id, this.textures);
+      const destMarkOff = -(ROAD_HALF_WIDTH + 9.2);
+      destMark.position.set(destMarkSamp.x + destMarkSamp.rightX * destMarkOff, destMarkSamp.y, destMarkSamp.z + destMarkSamp.rightZ * destMarkOff);
+      destMark.rotation.y = destMarkSamp.heading;
+      this.worldGroup.add(destMark);
+    }
+
+    // Place full authentic Qalqilya corridor sequence (Funduq -> Azzun -> Gas -> Nabi Ilyas -> Checkpoint+Settlement -> Olive Roundabout -> Olive Cafe -> Garage Signs -> Al-Firdaws past garage!)
+    if (this.routeGeo.qalqilyaCorridor) {
+      this.placeQalqilyaCorridorSequence(this.routeGeo);
+    }
+
+    // Standby real 3D ambulance parked near destination city entrance (NOW WITH SOLID COLLISION!)
+    const cityAmbS = this.routeGeo.cityStartS + 26;
+    const cityAmbOff = -(ROAD_HALF_WIDTH + 3.6);
+    const cityAmbSamp = this.routeGeo.sampleAt(cityAmbS, _tSample);
     const cityAmb = buildTrafficCar('ambulance', 0xf8fafc, this.textures);
     cityAmb.position.set(
-      cityAmbSamp.x - cityAmbSamp.rightX * (ROAD_HALF_WIDTH + 3.6),
+      cityAmbSamp.x + cityAmbSamp.rightX * cityAmbOff,
       cityAmbSamp.y,
-      cityAmbSamp.z - cityAmbSamp.rightZ * (ROAD_HALF_WIDTH + 3.6),
+      cityAmbSamp.z + cityAmbSamp.rightZ * cityAmbOff,
     );
     cityAmb.rotation.y = cityAmbSamp.heading;
     this.worldGroup.add(cityAmb);
+    this.solidParkedVehicles.push({
+      s: cityAmbS,
+      lateral: cityAmbOff,
+      halfWidth: 1.12,
+      halfLength: 3.1,
+      hitCooldown: 0,
+      label: 'سيارة الإسعاف',
+    });
 
-    this.populateCitySkyline(this.routeGeo, this.routeGeo.cityStartS + 14, this.routeGeo.dropoffS + 100, 40, true);
+    this.populateCitySkyline(this.routeGeo, this.routeGeo.cityStartS + 14, this.routeGeo.dropoffS + 100, 46, true);
 
     // Player taxi
     this.taxiRig = buildPlayerTaxi(vehicle, this.textures);
+    this.syncRigCustomization();
     const isInt = this.cameraMode === 'interior';
     this.taxiRig.cockpitGroup.visible = isInt;
     this.taxiRig.body.visible = !isInt;
@@ -1578,7 +1889,12 @@ export class TaxiGameEngine {
       geo.checkpoints.some((c) => Math.abs(c.s - s) < 42) ||
       geo.roundabouts.some((r) => Math.abs(r.s - s) < 34) ||
       geo.fuelStations.some((f) => Math.abs(f.s - s) < 28) ||
-      geo.sideRoads.some((sr) => Math.abs(sr.s - s) < 22);
+      geo.sideRoads.some((sr) => Math.abs(sr.s - s) < 22) ||
+      (geo.qalqilyaCorridor !== null &&
+        (Math.abs(s - geo.qalqilyaCorridor.funduqS) < 38 ||
+          Math.abs(s - geo.qalqilyaCorridor.nabiIlyasS) < 42 ||
+          Math.abs(s - geo.qalqilyaCorridor.oliveCafeS) < 30 ||
+          Math.abs(s - geo.qalqilyaCorridor.firdawsGarageS) < 32));
     const flatRadius = inFlatZone ? 40 : 13;
     if (absOff <= flatRadius) return -0.16;
     const dist = absOff - flatRadius;
@@ -1601,6 +1917,7 @@ export class TaxiGameEngine {
     const segStep = 14;
     for (let s = Math.max(0, fromS); s < toS; s += segStep) {
       const samp = geo.sampleAt(s + segStep * 0.5, _tSample);
+      if (geo.inTunnelZone(s + segStep * 0.5, 28)) continue;
       for (const side of [1, -1] as const) {
         const nearComplex = side === 1 && (s < 44 || Math.abs(s - geo.dropoffS) < 26);
         if (nearComplex || geo.hasSideRoadGap(s, side) || geo.roundabouts.some((r) => Math.abs(r.s - s) < 31)) {
@@ -1615,15 +1932,64 @@ export class TaxiGameEngine {
       }
     }
 
+    const isQalqilyaCity =
+      (fromS < 50 && geo.route.from === 'qalqilya') ||
+      (fromS > 200 && geo.route.to === 'qalqilya');
+
     for (let i = 0; i < count; i++) {
       const s = fromS + (i / Math.max(1, count - 1)) * (toS - fromS);
-      if (s < 0) continue;
+      if (s < 0 || geo.inTunnelZone(s, 30)) continue;
       const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
-      const nearComplex = side === 1 && (s < 44 || Math.abs(s - geo.dropoffS) < 26);
-      if (nearComplex || geo.hasSideRoadGap(s, side) || geo.roundabouts.some((r) => Math.abs(r.s - s) < 31)) continue;
+      const nearComplex = side === 1 && (s < 46 || Math.abs(s - geo.dropoffS) < 34);
+      const nearZoo =
+        isQalqilyaCity &&
+        side === -1 &&
+        ((geo.route.from === 'qalqilya' && s > 10 && s < 62) ||
+          (geo.route.to === 'qalqilya' && Math.abs(s - (geo.dropoffS - 18)) < 28));
+      const nearCityLandmark =
+        !isQalqilyaCity &&
+        side === -1 &&
+        (Math.abs(s - 88) < 20 || Math.abs(s - (geo.cityStartS + 68)) < 20);
+      const nearQalqilyaCorridorSpot =
+        geo.qalqilyaCorridor !== null &&
+        ((side === 1 &&
+          (Math.abs(s - geo.qalqilyaCorridor.oliveCafeS) < 28 ||
+            Math.abs(s - geo.qalqilyaCorridor.firdawsGarageS) < 30)) ||
+          (isQalqilyaCity &&
+            ((geo.route.from === 'qalqilya' &&
+              ((side === 1 &&
+                (Math.abs(s - 216) < 20 ||
+                  Math.abs(s - 248) < 26 ||
+                  (s > 272 && s < 366))) ||
+                (side === -1 &&
+                  (Math.abs(s - 158) < 18 ||
+                    Math.abs(s - 216) < 20 ||
+                    Math.abs(s - 248) < 28 ||
+                    Math.abs(s - 308) < 24)))) ||
+              (geo.route.to === 'qalqilya' &&
+                ((side === 1 &&
+                  (Math.abs(s - (geo.length - 180)) < 20 ||
+                    Math.abs(s - (geo.length - 270)) < 26 ||
+                    (s > geo.length - 396 && s < geo.length - 290))) ||
+                  (side === -1 &&
+                    (Math.abs(s - (geo.length - 180)) < 20 ||
+                      Math.abs(s - (geo.length - 270)) < 18 ||
+                      Math.abs(s - (geo.length - 344)) < 28 ||
+                      Math.abs(s - (geo.length - 386)) < 24)))))));
+      if (
+        nearComplex ||
+        nearZoo ||
+        nearCityLandmark ||
+        nearQalqilyaCorridorSpot ||
+        geo.hasSideRoadGap(s, side) ||
+        geo.roundabouts.some((r) => Math.abs(s - r.s) < 36) ||
+        geo.checkpoints.some((c) => Math.abs(s - c.s) < 42)
+      ) {
+        continue;
+      }
       const samp = geo.sampleAt(s, _tSample);
       const isBackRow = i % 4 >= 2;
-      const off = side * (isBackRow ? 26.5 + (i % 2) * 5.5 : 13.8 + (i % 2) * 2.4);
+      const off = side * (isBackRow ? 33.0 + (i % 2) * 5.5 : 18.6 + (i % 2) * 2.2);
       const w = 8.0 + (i % 4) * 2.6;
       const h = (isBackRow ? 14 : 9.5) + (i % 5) * 3.5;
       const d = 7.6 + ((i + 2) % 3) * 2.2;
@@ -1635,6 +2001,491 @@ export class TaxiGameEngine {
       );
       building.rotation.y = samp.heading + side * Math.PI * 0.5;
       this.worldGroup.add(building);
+
+      // Vibrant city life: cafe umbrellas, lush citrus/olive sidewalk trees & strolling pedestrians!
+      if (!isBackRow && i % 2 === 0 && Math.abs(s - geo.dropoffS) > 28 && s > 56) {
+        const cafe = buildCityCafeSet(i % 4 === 0 ? 0xdc2626 : 0x059669);
+        const cOff = side * (ROAD_HALF_WIDTH + 3.4);
+        cafe.position.set(samp.x + samp.rightX * cOff, samp.y + 0.21, samp.z + samp.rightZ * cOff);
+        this.worldGroup.add(cafe);
+      }
+      if (!isBackRow && i % 3 === 1) {
+        const tree = isQalqilyaCity ? buildCitrusTree(0.9) : buildOliveTree(0.85);
+        const tOff = side * (ROAD_HALF_WIDTH + 4.4);
+        tree.position.set(samp.x + samp.rightX * tOff, samp.y + 0.2, samp.z + samp.rightZ * tOff);
+        this.worldGroup.add(tree);
+      }
+    }
+
+    // Spawn lively strolling pedestrians along wide city sidewalks (safe outside traffic lanes!)
+    const pedCount = Math.min(8, Math.max(4, Math.floor((toS - fromS) / 48)));
+    const pedShirts = [0x2563eb, 0xdc2626, 0x059669, 0x9333ea, 0xd97706, 0x0f172a];
+    const pedHeads: ('kuffiyeh' | 'hijab' | 'hair_dark' | 'hair_brown' | 'cap')[] = [
+      'hijab',
+      'hair_dark',
+      'cap',
+      'hair_brown',
+      'kuffiyeh',
+    ];
+    for (let i = 0; i < pedCount; i++) {
+      const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
+      const ps = fromS + 26 + ((i + 0.5) / pedCount) * Math.max(40, toS - fromS - 52);
+      if (geo.inTunnelZone(ps, 26) || geo.roundabouts.some((r) => Math.abs(ps - r.s) < 34)) continue;
+      if (side === 1 && (ps < 46 || Math.abs(ps - geo.dropoffS) < 24)) continue;
+      const samp = geo.sampleAt(ps, _tSample);
+      const off = side * (ROAD_HALF_WIDTH + 2.8);
+      const rig = buildAnimatedPassenger({
+        shirtColor: pedShirts[(i + (fromS > 200 ? 2 : 0)) % pedShirts.length],
+        headStyle: pedHeads[i % pedHeads.length],
+        hasBag: i % 4 === 0,
+        scale: 0.94 + (i % 3) * 0.04,
+      });
+      rig.root.position.set(samp.x + samp.rightX * off, samp.y + 0.21, samp.z + samp.rightZ * off);
+      rig.root.rotation.y = samp.heading + (i % 2 === 0 ? 0 : Math.PI);
+      this.worldGroup.add(rig.root);
+      this.cityPedestrians.push({
+        rig,
+        s: ps,
+        off,
+        dir: i % 2 === 0 ? 1 : -1,
+        speed: 1.15 + (i % 3) * 0.25,
+        minS: Math.max(fromS + 14, ps - 22),
+        maxS: Math.min(toS - 14, ps + 22),
+        phase: i * 1.1,
+      });
+    }
+  }
+
+  private placeQalqilyaCityLandmarks(
+    geo: RouteGeometry,
+    zooS: number,
+    abuJbaraS: number,
+    kanaanS: number,
+  ): void {
+    // Local -X prefab convention:
+    //   LEFT side (off < 0)  -> rotation.y = heading + Math.PI (body extends -right, front faces road)
+    //   RIGHT side (off > 0) -> rotation.y = heading           (body extends +right, front faces road)
+
+    // 1. National Zoo ("حديقة الحيوانات الوطنية") right beside كراج الحديقة!
+    const zooSamp = geo.sampleAt(Math.max(24, zooS), _sample);
+    const zoo = buildQalqilyaZoo(this.textures);
+    const zooOff = -(ROAD_HALF_WIDTH + 4.2);
+    zoo.position.set(
+      zooSamp.x + zooSamp.rightX * zooOff,
+      zooSamp.y,
+      zooSamp.z + zooSamp.rightZ * zooOff,
+    );
+    zoo.rotation.y = zooSamp.heading + Math.PI;
+    this.worldGroup.add(zoo);
+
+    // 2. Iconic Abu Jbara Sweets ("حلويات أبو جبارة") storefront (RIGHT side)
+    const ajTex = this.textures.makeCustomSign(
+      'حلويات أبو جبارة',
+      'كنافة نابلسية وبقلاوة فاخرة · قلقيلية',
+      '#7f1d1d',
+      '#fbbf24',
+    );
+    const ajShop = buildQalqilyaStorefront(ajTex, 0xf3ead8, 0x991b1b);
+    const ajSamp = geo.sampleAt(Math.max(60, abuJbaraS), _tSample);
+    const ajOff = ROAD_HALF_WIDTH + 5.4;
+    ajShop.position.set(ajSamp.x + ajSamp.rightX * ajOff, ajSamp.y, ajSamp.z + ajSamp.rightZ * ajOff);
+    ajShop.rotation.y = ajSamp.heading;
+    this.worldGroup.add(ajShop);
+
+    // 3. Iconic Kanaan Nylon & Plastics ("كنعان للنايلون والبلاستيك") storefront (LEFT side)
+    const knTex = this.textures.makeCustomSign(
+      'كنعان للنايلون والبلاستيك',
+      'أكياس · تغليف · أدوات بلاستيكية · قلقيلية',
+      '#1e3a8a',
+      '#fb923c',
+    );
+    const knShop = buildQalqilyaStorefront(knTex, 0xe8edf3, 0x1d4ed8);
+    const knSamp = geo.sampleAt(Math.max(60, kanaanS), _tSample);
+    const knOff = -(ROAD_HALF_WIDTH + 5.4);
+    knShop.position.set(knSamp.x + knSamp.rightX * knOff, knSamp.y, knSamp.z + knSamp.rightZ * knOff);
+    knShop.rotation.y = knSamp.heading + Math.PI;
+    this.worldGroup.add(knShop);
+
+    // 4. Nablus Street ("شارع نابلس — قلقيلية") sign + Grand Family Diwans:
+    //    - ديوان دار أبو عمشة (LEFT side)
+    //    - ديوان دار قطقط وجاموس (RIGHT side)
+    const isDeparture = zooS < 120;
+    const nablusStS = isDeparture ? 292 : geo.length - 398;
+    const abuAmshehS = isDeparture ? 308 : geo.length - 386;
+    const qutqutJamousS = isDeparture ? 352 : geo.length - 380;
+
+    const stSamp = geo.sampleAt(Math.max(80, nablusStS), _tSample);
+    const stSign = buildHighwaySign(
+      this.textures.makeCustomSign(
+        'شارع نابلس · قلقيلية',
+        'Nablus Street — ديوان دار أبو عمشة · ديوان دار قطقط وجاموس',
+        '#0f2942',
+        '#facc15',
+      ),
+      6.4,
+      2.2,
+    );
+    stSign.position.set(
+      stSamp.x + stSamp.rightX * -(ROAD_HALF_WIDTH + 4.8),
+      stSamp.y,
+      stSamp.z + stSamp.rightZ * -(ROAD_HALF_WIDTH + 4.8),
+    );
+    stSign.rotation.y = stSamp.heading + Math.PI;
+    this.worldGroup.add(stSign);
+
+    const aaSamp = geo.sampleAt(Math.max(80, abuAmshehS), _sample);
+    const abuAmshehDiwan = buildFamilyDiwan(
+      'ديوان دار أبو عمشة',
+      'مجلس عائلي · ضيافة وكرم · شارع نابلس — قلقيلية',
+      this.textures,
+      '#0b3d2e',
+    );
+    const aaOff = -(ROAD_HALF_WIDTH + 5.2);
+    abuAmshehDiwan.position.set(aaSamp.x + aaSamp.rightX * aaOff, aaSamp.y, aaSamp.z + aaSamp.rightZ * aaOff);
+    abuAmshehDiwan.rotation.y = aaSamp.heading + Math.PI;
+    this.worldGroup.add(abuAmshehDiwan);
+
+    const qjSamp = geo.sampleAt(Math.max(80, qutqutJamousS), _sample);
+    const qutqutJamousDiwan = buildFamilyDiwan(
+      'ديوان دار قطقط وجاموس',
+      'مجلس عائلي · ديوان عام · شارع نابلس — قلقيلية',
+      this.textures,
+      '#1e3a8a',
+    );
+    const qjOff = ROAD_HALF_WIDTH + 5.2;
+    qutqutJamousDiwan.position.set(qjSamp.x + qjSamp.rightX * qjOff, qjSamp.y, qjSamp.z + qjSamp.rightZ * qjOff);
+    qutqutJamousDiwan.rotation.y = qjSamp.heading;
+    this.worldGroup.add(qutqutJamousDiwan);
+
+    // 5. Qalqilya Neighborhood Directional Signs: "حي نزال", "كفر سابا", "حي النقار"
+    const neighborhoodSigns = isDeparture
+      ? [
+          { s: 114, title: 'حي نزال', sub: 'قلقيلية · Nazzal District' },
+          { s: 204, title: 'كفر سابا', sub: 'قلقيلية · Kafr Saba' },
+          { s: 340, title: 'حي النقار', sub: 'قلقيلية · Al-Naqqar District' },
+        ]
+      : [
+          { s: geo.length - 166, title: 'حي نزال', sub: 'قلقيلية · Nazzal District' },
+          { s: geo.length - 304, title: 'كفر سابا', sub: 'قلقيلية · Kafr Saba' },
+          { s: geo.length - 432, title: 'حي النقار', sub: 'قلقيلية · Al-Naqqar District' },
+        ];
+    for (const nh of neighborhoodSigns) {
+      const nhSamp = geo.sampleAt(Math.max(40, nh.s), _tSample);
+      const nhSign = buildHighwaySign(
+        this.textures.makeCustomSign(nh.title, nh.sub, '#0b3d2e', '#facc15'),
+        5.2,
+        2.0,
+      );
+      nhSign.position.set(
+        nhSamp.x + nhSamp.rightX * -(ROAD_HALF_WIDTH + 4.8),
+        nhSamp.y,
+        nhSamp.z + nhSamp.rightZ * -(ROAD_HALF_WIDTH + 4.8),
+      );
+      nhSign.rotation.y = nhSamp.heading + Math.PI;
+      this.worldGroup.add(nhSign);
+    }
+
+    // 6. Financial & Refreshments Row (side by side!):
+    //    البنك الإسلامي الفلسطيني -> البنك العربي -> فراولة للمشاريب (RIGHT side)
+    const islamicBankS = isDeparture ? 286 : geo.length - 338;
+    const arabBankS = isDeparture ? 304 : geo.length - 320;
+    const farawlaS = isDeparture ? 320 : geo.length - 304;
+
+    const pibSamp = geo.sampleAt(islamicBankS, _sample);
+    const pib = buildBankBuilding(
+      'البنك الإسلامي الفلسطيني',
+      'معاملات مصرفية إسلامية · قلقيلية',
+      '#065f46',
+      '#facc15',
+      0xf1ece1,
+      this.textures,
+    );
+    const pibOff = ROAD_HALF_WIDTH + 5.0;
+    pib.position.set(pibSamp.x + pibSamp.rightX * pibOff, pibSamp.y, pibSamp.z + pibSamp.rightZ * pibOff);
+    pib.rotation.y = pibSamp.heading;
+    this.worldGroup.add(pib);
+
+    const abSamp = geo.sampleAt(arabBankS, _sample);
+    const arabBank = buildBankBuilding(
+      'البنك العربي',
+      'معكم في كل خطوة · قلقيلية',
+      '#1e3a8a',
+      '#38bdf8',
+      0xeef2f6,
+      this.textures,
+    );
+    const abOff = ROAD_HALF_WIDTH + 5.0;
+    arabBank.position.set(abSamp.x + abSamp.rightX * abOff, abSamp.y, abSamp.z + abSamp.rightZ * abOff);
+    arabBank.rotation.y = abSamp.heading;
+    this.worldGroup.add(arabBank);
+
+    const frSamp = geo.sampleAt(farawlaS, _sample);
+    const farawla = buildFarawlaDrinksShop(this.textures);
+    const frOff = ROAD_HALF_WIDTH + 5.0;
+    farawla.position.set(frSamp.x + frSamp.rightX * frOff, frSamp.y, frSamp.z + frSamp.rightZ * frOff);
+    farawla.rotation.y = frSamp.heading;
+    this.worldGroup.add(farawla);
+
+    // 7. Al-Shatani Gas Station ("محطة وكازية الشطني") — RIGHT side pull-in
+    const shataniS = isDeparture ? 248 : geo.length - 270;
+    const shSamp = geo.sampleAt(shataniS, _sample);
+    const shataniStation = buildFuelStation(this.textures, false, {
+      title: 'كازية ومحطة الشطني',
+      sub: 'بنزين 95 · سولار نقي · خدمة سريعة · قلقيلية',
+      canopyColor: 0x991b1b,
+      pumpColor: 0xfacc15,
+      bgHex: '#7f1d1d',
+      accentHex: '#fde047',
+    });
+    shataniStation.position.set(shSamp.x + shSamp.rightX * 2.2, shSamp.y, shSamp.z + shSamp.rightZ * 2.2);
+    shataniStation.rotation.y = shSamp.heading;
+    this.worldGroup.add(shataniStation);
+
+    // 8. Al-Murabiteen School ("مدرسة المرابطين") — LEFT side
+    const schoolS = isDeparture ? 248 : geo.length - 344;
+    const scSamp = geo.sampleAt(schoolS, _sample);
+    const school = buildAlMurabiteenSchool(this.textures);
+    const scOff = -(ROAD_HALF_WIDTH + 5.2);
+    school.position.set(scSamp.x + scSamp.rightX * scOff, scSamp.y, scSamp.z + scSamp.rightZ * scOff);
+    school.rotation.y = scSamp.heading + Math.PI;
+    this.worldGroup.add(school);
+
+    // 9. Giant Animated Digital LED Advertising Screen ("شاشة إعلانات كبيرة متحركة") — LEFT side!
+    this.ensureLedScreenTexture();
+    if (this.ledTexture) {
+      const ledS = isDeparture ? 158 : geo.length - 270;
+      const ledSamp = geo.sampleAt(ledS, _tSample);
+      const ledRig = buildAnimatedLedScreen(this.ledTexture);
+      const ledOff = -(ROAD_HALF_WIDTH + 6.4);
+      ledRig.position.set(ledSamp.x + ledSamp.rightX * ledOff, ledSamp.y, ledSamp.z + ledSamp.rightZ * ledOff);
+      ledRig.rotation.y = ledSamp.heading + Math.PI;
+      this.worldGroup.add(ledRig);
+      this.ledActive = true;
+      this.renderAnimatedLedFrame(this.worldTime);
+    }
+  }
+
+  private ensureLedScreenTexture(): void {
+    if (this.ledTexture && this.ledCanvas && this.ledCtx) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024;
+    canvas.height = 384;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    this.ledCanvas = canvas;
+    this.ledCtx = ctx;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    this.ledTexture = tex;
+  }
+
+  private renderAnimatedLedFrame(timeSec: number): void {
+    const ctx = this.ledCtx;
+    const canvas = this.ledCanvas;
+    const tex = this.ledTexture;
+    if (!ctx || !canvas || !tex) return;
+
+    const slides = [
+      { bgA: '#7f1d1d', bgB: '#450a0a', accent: '#facc15', title: 'حلويات أبو جبارة', sub: 'كنافة نابلسية وبقلاوة فاخرة يومياً في قلقيلية' },
+      { bgA: '#065f46', bgB: '#022c22', accent: '#34d399', title: 'البنك الإسلامي الفلسطيني', sub: 'خدمات مصرفية إسلامية حديثة وموثوقة' },
+      { bgA: '#1e3a8a', bgB: '#0f172a', accent: '#38bdf8', title: 'البنك العربي', sub: 'معكم في كل خطوة · صراف آلي 24 ساعة' },
+      { bgA: '#be123c', bgB: '#4c0519', accent: '#fde047', title: 'فراولة للمشاريب', sub: 'عصائر طبيعية طازجة · كوكتيل · ميلك شيك' },
+      { bgA: '#047857', bgB: '#064e3b', accent: '#facc15', title: 'سوبر ماركت الفردوس', sub: 'كل يوم عروض وأسعار منافسة بجانب الكراج' },
+      { bgA: '#991b1b', bgB: '#1e293b', accent: '#fbbf24', title: 'كازية ومحطة الشطني', sub: 'وقود نقي 95 وسولار وخدمة سريعة على مدار الساعة' },
+    ];
+    const slideDur = 3.6;
+    const idx = Math.floor(timeSec / slideDur) % slides.length;
+    const localT = (timeSec % slideDur) / slideDur;
+    const slide = slides[idx];
+
+    const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+    grad.addColorStop(0, slide.bgA);
+    grad.addColorStop(1, slide.bgB);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Animated diagonal light sweep across screen
+    const sweepX = -260 + ((timeSec * 220) % (canvas.width + 520));
+    const sweepGrad = ctx.createLinearGradient(sweepX, 0, sweepX + 180, 0);
+    sweepGrad.addColorStop(0, 'rgba(255,255,255,0)');
+    sweepGrad.addColorStop(0.5, 'rgba(255,255,255,0.16)');
+    sweepGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sweepGrad;
+    ctx.fillRect(sweepX, 0, 180, canvas.height - 64);
+
+    // Subtle LED border frame pulsing smoothly
+    const pulse = 0.65 + 0.35 * Math.sin(timeSec * 6.0);
+    ctx.strokeStyle = slide.accent;
+    ctx.lineWidth = 10;
+    ctx.globalAlpha = pulse;
+    ctx.strokeRect(10, 10, canvas.width - 20, canvas.height - 20);
+    ctx.globalAlpha = 1;
+
+    // Animated slide entrance bounce
+    const enterEase = Math.min(1, localT / 0.16);
+    const yShift = (1 - enterEase) * 24;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.direction = 'rtl';
+
+    ctx.fillStyle = slide.accent;
+    ctx.font = '900 76px "Cairo", "Segoe UI", sans-serif';
+    ctx.fillText(slide.title, canvas.width / 2, 132 - yShift);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '700 38px "Cairo", "Segoe UI", sans-serif';
+    ctx.fillText(slide.sub, canvas.width / 2, 224 + yShift * 0.4);
+
+    // Slide pagination dots
+    for (let i = 0; i < slides.length; i++) {
+      ctx.fillStyle = i === idx ? slide.accent : 'rgba(255,255,255,0.3)';
+      ctx.beginPath();
+      ctx.arc(canvas.width / 2 - (slides.length - 1) * 18 + i * 36, 282, i === idx ? 9 : 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Smoothly scrolling bottom ticker marquee strip
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(14, canvas.height - 72, canvas.width - 28, 56);
+    ctx.fillStyle = slide.accent;
+    ctx.font = '700 30px "Cairo", "Segoe UI", sans-serif';
+    const tickerText =
+      'أهلاً بكم في قلقيلية  •  حي نزال  •  كفر سابا  •  حي النقار  •  شارع نابلس  •  مدرسة المرابطين  •  حديقة الحيوانات الوطنية  •  دوار الكراج  •  دوار شاهين  •  سوبر ماركت الفردوس   ';
+    const scrollX = ((timeSec * 145) % 2400) - 200;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(18, canvas.height - 72, canvas.width - 36, 56);
+    ctx.clip();
+    ctx.textAlign = 'left';
+    ctx.fillText(tickerText, canvas.width - scrollX, canvas.height - 43);
+    ctx.fillText(tickerText, canvas.width - scrollX + 2400, canvas.height - 43);
+    ctx.restore();
+
+    tex.needsUpdate = true;
+  }
+
+  private placeQalqilyaCorridorSequence(geo: RouteGeometry): void {
+    const cor = geo.qalqilyaCorridor;
+    if (!cor) return;
+
+    // 1. Al-Funduq village ("الفندق") — LEFT side
+    if (cor.funduqS > 120 && cor.funduqS < geo.length - 120 && !geo.inTunnelZone(cor.funduqS, 30)) {
+      const s = geo.sampleAt(cor.funduqS, _tSample);
+      const funduq = buildVillageCluster('الفندق', 'مدخل قرية الفندق · طريق قلقيلية', this.textures, false);
+      const fOff = -(ROAD_HALF_WIDTH + 4.8);
+      funduq.position.set(s.x + s.rightX * fOff, s.y, s.z + s.rightZ * fOff);
+      funduq.rotation.y = s.heading + Math.PI;
+      this.worldGroup.add(funduq);
+
+      const signS = geo.sampleAt(cor.funduqS - 36, _sample);
+      const fSign = buildHighwaySign(
+        this.textures.makeCustomSign('الفندق', 'دخلة الفندق · AL-FUNDUQ', '#0b3d2e', '#facc15'),
+        5.0,
+        1.95,
+      );
+      fSign.position.set(signS.x + signS.rightX * (ROAD_HALF_WIDTH + 4.6), signS.y, signS.z + signS.rightZ * (ROAD_HALF_WIDTH + 4.6));
+      fSign.rotation.y = signS.heading + Math.PI;
+      this.worldGroup.add(fSign);
+    }
+
+    // 2. Small town of Al-Nabi Ilyas ("النبي إلياس") with mosque, shops, olive trees & lively pedestrians!
+    if (cor.nabiIlyasS > 120 && cor.nabiIlyasS < geo.length - 120 && !geo.inTunnelZone(cor.nabiIlyasS, 30)) {
+      const ns = geo.sampleAt(cor.nabiIlyasS, _tSample);
+      const town = buildVillageCluster('النبي إلياس', 'أهلاً بكم في بلدة النبي إلياس', this.textures, true);
+      const nOff = ROAD_HALF_WIDTH + 4.8;
+      town.position.set(ns.x + ns.rightX * nOff, ns.y, ns.z + ns.rightZ * nOff);
+      town.rotation.y = ns.heading;
+      this.worldGroup.add(town);
+
+      // Opposite roadside shops for rich small-town feel (LEFT side)
+      const opp = buildVillageCluster('سوق النبي إلياس', 'مطاعم · خدمات المسافرين', this.textures, false);
+      const oppOff = -(ROAD_HALF_WIDTH + 4.8);
+      opp.position.set(ns.x + ns.rightX * oppOff, ns.y, ns.z + ns.rightZ * oppOff);
+      opp.rotation.y = ns.heading + Math.PI;
+      this.worldGroup.add(opp);
+
+      // Small town strolling pedestrians safely on sidewalks
+      for (let i = 0; i < 4; i++) {
+        const ps = cor.nabiIlyasS - 16 + i * 11;
+        if (geo.inTunnelZone(ps, 24)) continue;
+        const pSamp = geo.sampleAt(ps, _sample);
+        const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
+        const off = side * (ROAD_HALF_WIDTH + 2.8);
+        const rig = buildAnimatedPassenger({
+          shirtColor: [0x047857, 0xdc2626, 0x2563eb, 0xd97706][i],
+          headStyle: i % 2 === 0 ? 'kuffiyeh' : 'hijab',
+          hasBag: i % 2 === 1,
+          scale: 0.96,
+        });
+        rig.root.position.set(pSamp.x + pSamp.rightX * off, pSamp.y + 0.16, pSamp.z + pSamp.rightZ * off);
+        this.worldGroup.add(rig.root);
+        this.cityPedestrians.push({
+          rig,
+          s: ps,
+          off,
+          dir: i % 2 === 0 ? 1 : -1,
+          speed: 1.15,
+          minS: ps - 14,
+          maxS: ps + 14,
+          phase: i * 1.2,
+        });
+      }
+    }
+
+    // 3. Olive Café ("أوليف كافيه") upscale restaurant & lounge + bustling crowds! (RIGHT side)
+    if (cor.oliveCafeS > 80 && cor.oliveCafeS < geo.length - 80 && !geo.inTunnelZone(cor.oliveCafeS, 28)) {
+      const cs = geo.sampleAt(cor.oliveCafeS, _tSample);
+      const cafe = buildOliveCafe(this.textures);
+      const cOff = ROAD_HALF_WIDTH + 4.8;
+      cafe.position.set(cs.x + cs.rightX * cOff, cs.y, cs.z + cs.rightZ * cOff);
+      cafe.rotation.y = cs.heading;
+      this.worldGroup.add(cafe);
+
+      // Extra bustling pedestrians outside Olive Café!
+      for (let i = 0; i < 4; i++) {
+        const ps = cor.oliveCafeS - 12 + i * 8;
+        if (geo.inTunnelZone(ps, 24)) continue;
+        const pSamp = geo.sampleAt(ps, _sample);
+        const off = ROAD_HALF_WIDTH + 2.6;
+        const rig = buildAnimatedPassenger({
+          shirtColor: [0x15803d, 0x1e40af, 0xb91c1c, 0x7c3aed][i],
+          headStyle: ['hair_dark', 'hijab', 'cap', 'hair_brown'][i] as 'hair_dark' | 'hijab' | 'cap' | 'hair_brown',
+          hasBag: i === 2,
+          scale: 0.96,
+        });
+        rig.root.position.set(pSamp.x + pSamp.rightX * off, pSamp.y + 0.21, pSamp.z + pSamp.rightZ * off);
+        this.worldGroup.add(rig.root);
+        this.cityPedestrians.push({
+          rig,
+          s: ps,
+          off,
+          dir: i % 2 === 0 ? 1 : -1,
+          speed: 1.25,
+          minS: cor.oliveCafeS - 18,
+          maxS: cor.oliveCafeS + 18,
+          phase: i * 0.9,
+        });
+      }
+    }
+
+    // 4. Overhead directional highway gantry ("لافتات كراج قلقيلية وكراج الحديقة")
+    if (cor.gantrySignS > 60 && cor.gantrySignS < geo.length - 60 && !geo.inTunnelZone(cor.gantrySignS, 24)) {
+      const gs = geo.sampleAt(cor.gantrySignS, _tSample);
+      const gantry = buildQalqilyaDirectionalGantry(this.textures);
+      gantry.position.set(gs.x, gs.y, gs.z);
+      gantry.rotation.y = gs.heading;
+      this.worldGroup.add(gantry);
+    }
+
+    // 5. Large Al-Firdaws Supermarket ("سوبر ماركت الفردوس") right past Al-Hadiqa Grand Garage! (RIGHT side)
+    if (cor.firdawsGarageS > 40 && cor.firdawsGarageS < geo.length - 20 && !geo.inTunnelZone(cor.firdawsGarageS, 24)) {
+      const fs = geo.sampleAt(cor.firdawsGarageS, _tSample);
+      const firdaws = buildAlFirdawsSupermarket(this.textures);
+      const mOff = ROAD_HALF_WIDTH + 10.5;
+      firdaws.position.set(fs.x + fs.rightX * mOff, fs.y, fs.z + fs.rightZ * mOff);
+      firdaws.rotation.y = fs.heading;
+      this.worldGroup.add(firdaws);
     }
   }
 
@@ -1676,14 +2527,17 @@ export class TaxiGameEngine {
       roadPositions.push(lx, samp.y + 0.02, lz, rx, samp.y + 0.02, rz);
       roadUvs.push(0, vCoord, 1, vCoord);
 
-      // Sharp yellow/black raised curb separators dividing asphalt from wilderness
+      // Sharp yellow/black raised curb separators — dropped flush inside roundabouts so roundabout road matches street level!
+      const inRoundaboutCurb = geo.roundabouts.some((r) => Math.abs(s - r.s) < 23);
+      const curbTopY = inRoundaboutCurb ? samp.y + 0.02 : samp.y + 0.24;
+      const curbInY = inRoundaboutCurb ? samp.y + 0.02 : samp.y + 0.04;
       const clx = samp.x - samp.rightX * (ROAD_HALF_WIDTH + 0.72);
       const clz = samp.z - samp.rightZ * (ROAD_HALF_WIDTH + 0.72);
       const crx = samp.x + samp.rightX * (ROAD_HALF_WIDTH + 0.72);
       const crz = samp.z + samp.rightZ * (ROAD_HALF_WIDTH + 0.72);
       curbPositions.push(
-        clx, samp.y + 0.24, clz, lx, samp.y + 0.04, lz,
-        rx, samp.y + 0.04, rz, crx, samp.y + 0.24, crz,
+        clx, curbTopY, clz, lx, curbInY, lz,
+        rx, curbInY, rz, crx, curbTopY, crz,
       );
       curbUvs.push(0, vCoord * 2, 1, vCoord * 2, 0, vCoord * 2, 1, vCoord * 2);
 
@@ -1813,17 +2667,29 @@ export class TaxiGameEngine {
     const treeCount = Math.floor(geo.length / 22);
     for (let i = 0; i < treeCount; i++) {
       const s = 48 + rand() * (geo.length - 80);
+      const qCor = geo.qalqilyaCorridor;
+      const inCityArea =
+        (geo.route.from === 'qalqilya' && s < 465) ||
+        (geo.route.from !== 'qalqilya' && s < 145) ||
+        s > geo.cityStartS - 20;
+      const nearQalqilyaFeature =
+        qCor !== null &&
+        (Math.abs(s - qCor.funduqS) < 42 ||
+          Math.abs(s - qCor.nabiIlyasS) < 46 ||
+          Math.abs(s - qCor.oliveCafeS) < 32 ||
+          Math.abs(s - qCor.firdawsGarageS) < 34);
       const nearFeature =
         geo.checkpoints.some((cp) => Math.abs(s - cp.s) < 48) ||
         geo.fuelStations.some((fs) => Math.abs(s - fs.s) < 34) ||
-        geo.roundabouts.some((r) => Math.abs(s - r.s) < 34) ||
-        geo.sideRoads.some((sr) => Math.abs(s - sr.s) < 20) ||
+        geo.roundabouts.some((r) => Math.abs(s - r.s) < 36) ||
+        geo.sideRoads.some((sr) => Math.abs(s - sr.s) < 22) ||
         geo.pickupStops.some((ps) => Math.abs(s - ps.s) < 22) ||
-        geo.inTunnelZone(s, 22);
+        geo.inTunnelZone(s, 26) ||
+        nearQalqilyaFeature;
       if (nearFeature) continue;
 
       const side = rand() > 0.45 ? 1 : -1;
-      const distOff = ROAD_HALF_WIDTH + 4.8 + rand() * 38;
+      const distOff = ROAD_HALF_WIDTH + 5.2 + rand() * 38;
       const signedOff = side * distOff;
       const samp = geo.sampleAt(s, _sample);
       const tx = samp.x + samp.rightX * signedOff;
@@ -1831,16 +2697,22 @@ export class TaxiGameEngine {
       const groundY = samp.y + this.terrainDy(s, signedOff, geo);
 
       const roll = rand();
-      if (roll < 0.58) {
+      const isOrchard = geo.route.theme === 'orchards' || geo.route.from === 'qalqilya' || geo.route.to === 'qalqilya';
+      if (roll < (isOrchard ? 0.34 : 0.0)) {
+        const tree = buildCitrusTree(0.95 + rand() * 0.55);
+        tree.position.set(tx, groundY, tz);
+        tree.rotation.y = rand() * Math.PI * 2;
+        this.worldGroup.add(tree);
+      } else if (roll < 0.62) {
         const tree = buildOliveTree(0.9 + rand() * 0.6);
         tree.position.set(tx, groundY, tz);
         tree.rotation.y = rand() * Math.PI * 2;
         this.worldGroup.add(tree);
-      } else if (roll < 0.82) {
+      } else if (roll < 0.84) {
         const tree = buildCypressTree(0.9 + rand() * 0.55);
         tree.position.set(tx, groundY, tz);
         this.worldGroup.add(tree);
-      } else if (distOff > ROAD_HALF_WIDTH + 11) {
+      } else if (!inCityArea && distOff > ROAD_HALF_WIDTH + 14.5) {
         const house = buildLimestoneHouse(6 + rand() * 4.5, 5.5 + rand() * 5.2, 6 + rand() * 4.2, this.textures, true);
         house.position.set(tx, groundY, tz);
         house.rotation.y = samp.heading + (rand() - 0.5) * 0.35;
@@ -1850,7 +2722,7 @@ export class TaxiGameEngine {
 
     // Highway Kilometer Marker Posts & Iconic Palestinian Hillside Stone Terrace Walls!
     for (let s = 140; s < geo.cityStartS - 30; s += 160) {
-      if (geo.inTunnelZone(s, 18)) continue;
+      if (geo.inTunnelZone(s, 22)) continue;
       const samp = geo.sampleAt(s, _sample);
       const skipRight =
         geo.fuelStations.some((fs) => Math.abs(s - fs.s) < 25) ||
@@ -1866,8 +2738,13 @@ export class TaxiGameEngine {
         post.rotation.y = samp.heading;
         this.worldGroup.add(post);
       }
-      if (geo.route.theme === 'mountains' || geo.route.theme === 'hills') {
-        const wallOff = -21;
+      if (
+        (geo.route.theme === 'mountains' || geo.route.theme === 'hills') &&
+        !geo.roundabouts.some((r) => Math.abs(s - r.s) < 34) &&
+        !geo.checkpoints.some((c) => Math.abs(s - c.s) < 44) &&
+        !geo.hasSideRoadGap(s, -1)
+      ) {
+        const wallOff = -22;
         const wall = buildStoneTerraceWall(26, 2.2, this.textures);
         wall.position.set(
           samp.x + samp.rightX * wallOff,
@@ -1879,16 +2756,57 @@ export class TaxiGameEngine {
       }
     }
 
-    // Arabic commercial billboards along the highway
-    for (let i = 0; i < 6; i++) {
-      const s = 180 + i * Math.floor((geo.length - 300) / 6);
+    // City-specific commercial billboards:
+    // - Qalqilya ads (Abu Jbara, Kanaan, Al-Firdaws, Zoo...) ONLY inside Qalqilya!
+    // - Nablus company ads (An-Najah, Al-Aqsa Kunafa, Touqan Soap, Al-Safa...) ONLY inside Nablus!
+    // - General neutral ads on open highways between cities & other cities.
+    const bbCount = 8;
+    for (let i = 0; i < bbCount; i++) {
+      const s = 92 + i * Math.floor((geo.length - 180) / bbCount);
+      if (geo.roundabouts.some((r) => Math.abs(s - r.s) < 34) || geo.inTunnelZone(s, 24)) continue;
+      let bbCity: 'qalqilya' | 'nablus' | 'general' = 'general';
+      const inDepCity = geo.route.from === 'qalqilya' ? s < 365 : s < 190;
+      const inDestCity = s >= geo.cityStartS - 30;
+      if (inDepCity) {
+        if (geo.route.from === 'qalqilya') bbCity = 'qalqilya';
+        else if (geo.route.from === 'nablus') bbCity = 'nablus';
+      } else if (inDestCity) {
+        if (geo.route.to === 'qalqilya') bbCity = 'qalqilya';
+        else if (geo.route.to === 'nablus') bbCity = 'nablus';
+      }
       const samp = geo.sampleAt(s, _sample);
       const side = i % 2 === 0 ? 1 : -1;
-      const bb = buildBillboard(this.textures.makeBillboard(i));
-      bb.position.set(samp.x + samp.rightX * side * 12.5, samp.y, samp.z + samp.rightZ * side * 12.5);
+      const bb = buildBillboard(this.textures.makeBillboard(i, bbCity));
+      const bbOff = side * (ROAD_HALF_WIDTH + 6.8);
+      bb.position.set(samp.x + samp.rightX * bbOff, samp.y, samp.z + samp.rightZ * bbOff);
       bb.rotation.y = samp.heading + Math.PI;
       this.worldGroup.add(bb);
     }
+
+    // Extra guaranteed city-zone billboards inside Qalqilya & Nablus so every requested company ad appears clearly!
+    const addCityAdStrip = (city: 'qalqilya' | 'nablus', positions: number[]) => {
+      positions.forEach((ps, idx) => {
+        if (ps < 48 || ps > geo.length - 48) return;
+        const side: 1 | -1 = idx % 2 === 0 ? -1 : 1;
+        if (
+          geo.roundabouts.some((r) => Math.abs(ps - r.s) < 30) ||
+          geo.inTunnelZone(ps, 24) ||
+          geo.hasSideRoadGap(ps, side)
+        ) {
+          return;
+        }
+        const samp = geo.sampleAt(ps, _sample);
+        const bb = buildBillboard(this.textures.makeBillboard(idx, city));
+        const bbOff = side * (ROAD_HALF_WIDTH + 7.2);
+        bb.position.set(samp.x + samp.rightX * bbOff, samp.y, samp.z + samp.rightZ * bbOff);
+        bb.rotation.y = samp.heading + Math.PI;
+        this.worldGroup.add(bb);
+      });
+    };
+    if (geo.route.from === 'qalqilya') addCityAdStrip('qalqilya', [62, 118, 224, 276]);
+    if (geo.route.to === 'qalqilya') addCityAdStrip('qalqilya', [geo.cityStartS + 32, geo.cityStartS + 115, geo.dropoffS - 135, geo.dropoffS - 72]);
+    if (geo.route.from === 'nablus') addCityAdStrip('nablus', [58, 108, 152]);
+    if (geo.route.to === 'nablus') addCityAdStrip('nablus', [geo.cityStartS + 32, geo.cityStartS + 98, geo.cityStartS + 168, geo.dropoffS - 78]);
 
     // Streetlamps (skip outdoor lamps inside mountain tunnels)
     const lampEvery = isNight ? 58 : 88;
@@ -1915,7 +2833,7 @@ export class TaxiGameEngine {
     tunnelName: string,
     isNight: boolean,
   ): void {
-    const innerHalfW = ROAD_HALF_WIDTH + 1.4; // 7.8m each side => 15.6m clear span
+    const innerHalfW = ROAD_HALF_WIDTH + 2.0; // Spacious 21.2m clear span inside mountain tunnel
     const wallH = 5.4;
     const ceilingY = 9.2; // Generous clearance for chase & far cameras!
     const segStep = 9;
@@ -2082,23 +3000,84 @@ export class TaxiGameEngine {
       this.buildMountainTunnel(geo, tun.startS, tun.endS, tun.name, isNight);
     }
 
-    // Roundabouts
+    // Roundabouts (Shaheen with Al-Firdaws Supermarket, Al-Fateh with Qalqilya Olive Tree & Golden-Dome University!)
     for (const rb of geo.roundabouts) {
       const samp = geo.sampleAt(rb.s, _sample);
-      const mesh = buildRoundabout(this.textures);
+      const mesh = buildRoundabout(this.textures, rb.kind ?? 'default', rb.label);
       mesh.position.set(samp.x, samp.y, samp.z);
+      mesh.rotation.order = 'YXZ';
       mesh.rotation.y = samp.heading;
+      mesh.rotation.x = -samp.pitch * 0.85;
       this.worldGroup.add(mesh);
 
-      const signS = geo.sampleAt(rb.s - 50, _tSample);
-      const rbSign = buildHighwaySign(this.textures.roundaboutSign, 4.8, 1.9);
+      const signS = geo.sampleAt(rb.s - 52, _tSample);
+      const signTex = rb.label
+        ? this.textures.makeNamedRoundaboutSign(
+            rb.label,
+            rb.kind === 'fateh'
+              ? 'Al-Fateh Roundabout'
+              : rb.kind === 'olive'
+                ? 'Olive Roundabout'
+                : rb.kind === 'azzun'
+                  ? 'Azzun Junction'
+                  : rb.kind === 'garage'
+                    ? 'Garage Roundabout'
+                    : 'Shaheen Roundabout',
+          )
+        : this.textures.roundaboutSign;
+      const rbSign = buildHighwaySign(signTex, 5.2, 2.0);
       rbSign.position.set(
-        signS.x + signS.rightX * (ROAD_HALF_WIDTH + 3.0),
+        signS.x + signS.rightX * (ROAD_HALF_WIDTH + 4.4),
         signS.y,
-        signS.z + signS.rightZ * (ROAD_HALF_WIDTH + 3.0),
+        signS.z + signS.rightZ * (ROAD_HALF_WIDTH + 4.4),
       );
       rbSign.rotation.y = signS.heading + Math.PI;
       this.worldGroup.add(rbSign);
+
+      if (rb.kind === 'shaheen') {
+        const market = buildAlFirdawsSupermarket(this.textures);
+        const mOff = 25.5;
+        market.position.set(samp.x + samp.rightX * mOff, samp.y, samp.z + samp.rightZ * mOff);
+        market.rotation.y = samp.heading;
+        this.worldGroup.add(market);
+      } else if (rb.kind === 'fateh' || rb.kind === 'olive') {
+        const uni = buildGoldenDomeUniversity(this.textures);
+        const uOff = -26.5;
+        uni.position.set(samp.x + samp.rightX * uOff, samp.y, samp.z + samp.rightZ * uOff);
+        uni.rotation.y = samp.heading + Math.PI;
+        this.worldGroup.add(uni);
+      }
+    }
+
+    // Planted central median island ("جزيرة وسطية مزروعة") STRICTLY inside cities only!
+    const medSegLen = 14;
+    for (let s = 48; s < geo.length - 48; s += medSegLen) {
+      const inCityBoulevard =
+        (geo.route.from === 'qalqilya' && s < 465) ||
+        (geo.route.from !== 'qalqilya' && s < 132) ||
+        s >= geo.cityStartS;
+      if (!inCityBoulevard) continue;
+      const blocked =
+        geo.roundabouts.some((r) => Math.abs(s - r.s) < 31) ||
+        geo.checkpoints.some((c) => Math.abs(s - c.s) < 46) ||
+        geo.trafficLights.some((t) => Math.abs(s - t.s) < 24) ||
+        geo.speedBumps.some((b) => Math.abs(s - b.s) < 12) ||
+        geo.inTunnelZone(s, 18) ||
+        Math.abs(s - this.originPickupS) < 26 ||
+        Math.abs(s - geo.dropoffS) < 26;
+      if (blocked) continue;
+      const samp = geo.sampleAt(s, _sample);
+      const idx = Math.floor(s / medSegLen);
+      const seg = buildMedianSegment(
+        medSegLen - 0.6,
+        idx % 2 === 0,
+        idx % 3 === 0,
+        isNight,
+        this.textures,
+      );
+      seg.position.set(samp.x, samp.y + 0.02, samp.z);
+      seg.rotation.y = samp.heading;
+      this.worldGroup.add(seg);
     }
 
     // Traffic lights
@@ -2154,14 +3133,15 @@ export class TaxiGameEngine {
 
     // Large authentic green Arabic + Hebrew + English distance highway signs every ~620m
     for (let ds = 480; ds < geo.length - 320; ds += 620) {
+      if (geo.inTunnelZone(ds, 24)) continue;
       const remKm = Math.max(1, Math.round(((geo.length - ds) / geo.length) * geo.route.displayKm));
       const dSamp = geo.sampleAt(ds, _tSample);
       const distTex = this.textures.makeDistanceGantrySign(destCity.name, destCity.heName, destCity.enName, remKm);
       const distSign = buildHighwaySign(distTex, 6.4, 2.3);
       distSign.position.set(
-        dSamp.x + dSamp.rightX * (ROAD_HALF_WIDTH + 3.4),
+        dSamp.x + dSamp.rightX * (ROAD_HALF_WIDTH + 4.8),
         dSamp.y,
-        dSamp.z + dSamp.rightZ * (ROAD_HALF_WIDTH + 3.4),
+        dSamp.z + dSamp.rightZ * (ROAD_HALF_WIDTH + 4.8),
       );
       distSign.rotation.y = dSamp.heading + Math.PI;
       this.worldGroup.add(distSign);
@@ -2170,6 +3150,7 @@ export class TaxiGameEngine {
     // Giant roadside speed-limit signs (60 / 90 / 110 km/h)
     const speedTexCache = new Map<number, THREE.CanvasTexture>();
     for (const sz of geo.speedZones) {
+      if (geo.inTunnelZone(sz.s, 22)) continue;
       let tex = speedTexCache.get(sz.limitKmh);
       if (!tex) {
         tex = this.textures.makeSpeedLimitSign(sz.limitKmh);
@@ -2178,9 +3159,9 @@ export class TaxiGameEngine {
       const samp = geo.sampleAt(sz.s, _sample);
       const sign = buildGiantSpeedSign(tex);
       sign.position.set(
-        samp.x + samp.rightX * (ROAD_HALF_WIDTH + 3.1),
+        samp.x + samp.rightX * (ROAD_HALF_WIDTH + 3.6),
         samp.y,
-        samp.z + samp.rightZ * (ROAD_HALF_WIDTH + 3.1),
+        samp.z + samp.rightZ * (ROAD_HALF_WIDTH + 3.6),
       );
       sign.rotation.y = samp.heading + Math.PI;
       this.worldGroup.add(sign);
@@ -2219,7 +3200,7 @@ export class TaxiGameEngine {
         5.5,
         2.1,
       );
-      const sxOff = sr.side * (ROAD_HALF_WIDTH + 3.8);
+      const sxOff = sr.side * (ROAD_HALF_WIDTH + 4.8);
       srSign.position.set(samp.x + samp.rightX * sxOff, samp.y, samp.z + samp.rightZ * sxOff);
       srSign.rotation.y = samp.heading + Math.PI;
       this.worldGroup.add(srSign);
@@ -2262,11 +3243,11 @@ export class TaxiGameEngine {
       this.worldGroup.add(bldg);
     }
 
-    // Roadside passenger pickup stops (for vans & taxis with open seats!)
+    // Roadside passenger pickup stops (aligned cleanly outside widened 8.6m road!)
     for (const ps of geo.pickupStops) {
       const samp = geo.sampleAt(ps.s, _sample);
       const rig = buildPickupStop(this.textures, ps.waitingCount);
-      rig.group.position.set(samp.x, samp.y, samp.z);
+      rig.group.position.set(samp.x + samp.rightX * 2.2, samp.y, samp.z + samp.rightZ * 2.2);
       rig.group.rotation.y = samp.heading;
       this.worldGroup.add(rig.group);
       this.pickupRigs.push(rig);
@@ -2303,12 +3284,21 @@ export class TaxiGameEngine {
         attachGlbInto('army_base', baseGroup, undefined, 1.0);
       }
 
+      // Hillside settlement backdrop overlooking Qalqilya checkpoint ("حاجز قلقيلية مع مستعمرة") — LEFT side!
+      if (cp.hasSettlement) {
+        const settlement = buildHillsideSettlement(this.textures);
+        const sOff = -(ROAD_HALF_WIDTH + 10.0);
+        settlement.position.set(samp.x + samp.rightX * sOff, samp.y + 1.5, samp.z + samp.rightZ * sOff);
+        settlement.rotation.y = samp.heading + Math.PI;
+        this.worldGroup.add(settlement);
+      }
+
       const warnS = geo.sampleAt(cp.s - 66, _tSample);
       const warnSign = buildHighwaySign(this.textures.makeNamedCheckpointSign(cp.name, cp.isOpen), 5.2, 2.05);
       warnSign.position.set(
-        warnS.x + warnS.rightX * (ROAD_HALF_WIDTH + 3.0),
+        warnS.x + warnS.rightX * (ROAD_HALF_WIDTH + 4.6),
         warnS.y,
-        warnS.z + warnS.rightZ * (ROAD_HALF_WIDTH + 3.0),
+        warnS.z + warnS.rightZ * (ROAD_HALF_WIDTH + 4.6),
       );
       warnSign.rotation.y = warnS.heading + Math.PI;
       this.worldGroup.add(warnSign);
@@ -2501,16 +3491,16 @@ export class TaxiGameEngine {
       });
     }
 
-    // Fuel & EV charging stations
+    // Fuel & EV charging stations (aligned cleanly outside widened 8.6m road!)
     for (const fs of geo.fuelStations) {
       const samp = geo.sampleAt(fs.s, _sample);
       const station = buildFuelStation(this.textures, fs.isElectric);
-      station.position.set(samp.x, samp.y, samp.z);
+      station.position.set(samp.x + samp.rightX * 2.2, samp.y, samp.z + samp.rightZ * 2.2);
       station.rotation.y = samp.heading;
       this.worldGroup.add(station);
       if (isNight) {
         const canopyLight = new THREE.PointLight(fs.isElectric ? 0x7dd3fc : 0xffe7ad, 14, 34, 1.5);
-        canopyLight.position.set(samp.x + samp.rightX * 10, samp.y + 4.5, samp.z + samp.rightZ * 10);
+        canopyLight.position.set(samp.x + samp.rightX * 12.2, samp.y + 4.5, samp.z + samp.rightZ * 12.2);
         this.worldGroup.add(canopyLight);
       }
     }
@@ -2582,10 +3572,11 @@ export class TaxiGameEngine {
       });
     }
 
-    // Checkpoint Traffic Queues (only at active manned checkpoints; open checkpoints stay empty!)
+    // Checkpoint Traffic Queues — occasional real MOVING traffic jams (6 creeping cars) when trafficJam is true!
     for (const cp of geo.checkpoints) {
       if (cp.isOpen) continue;
-      for (let q = 0; q < 3; q++) {
+      const queueLen = cp.trafficJam ? 6 : 3;
+      for (let q = 0; q < queueLen; q++) {
         const kind = civilianKinds[(cp.id + q) % civilianKinds.length];
         const color = palette[(geo.route.seed + cp.id * 5 + q * 2) % palette.length];
         const mesh = buildTrafficCar(kind, color, this.textures);
@@ -2595,7 +3586,7 @@ export class TaxiGameEngine {
           s: cp.s - 18 - q * 8.4,
           lateral: LANE_OFFSET - 0.1,
           targetLateral: LANE_OFFSET - 0.1,
-          speed: 0,
+          speed: cp.trafficJam ? 2.6 : 0,
           baseSpeed: 11.8 + (q % 2) * 1.4,
           direction: 1,
           halfWidth: 0.92,
@@ -2609,7 +3600,7 @@ export class TaxiGameEngine {
       }
     }
 
-    // Police Patrols
+    // Police Patrols (with solid collision cooldown!)
     for (let i = 0; i < 3; i++) {
       const rig = buildPoliceCar(this.textures);
       this.worldGroup.add(rig.group);
@@ -2621,6 +3612,7 @@ export class TaxiGameEngine {
         speed: dir === 1 ? 12.5 : 16,
         direction: dir,
         ticketCooldown: 0,
+        hitCooldown: 0,
       });
     }
   }
@@ -2741,6 +3733,10 @@ export class TaxiGameEngine {
     // Live steering wheel rotation inside cockpit!
     this.taxiRig.steeringWheel.rotation.z = -this.steerAngle * 1.15;
 
+    // Hanging windshield charm pendulum sway synced to pitch, roll & bumps
+    this.taxiRig.charmPivot.rotation.z = this.charmSwayZ;
+    this.taxiRig.charmPivot.rotation.x = this.charmSwayX;
+
     for (const pivot of this.taxiRig.frontSteerPivots) {
       pivot.rotation.y = this.steerAngle * 0.45;
     }
@@ -2753,6 +3749,13 @@ export class TaxiGameEngine {
     if (!this.routeGeo || !this.taxiRig || !this.activeTrip || !this.activeVehicle) return;
 
     this.worldTime += dt;
+    if (this.ledActive) {
+      this.ledAnimTimer += dt;
+      if (this.ledAnimTimer >= 0.05) {
+        this.ledAnimTimer = 0;
+        this.renderAnimatedLedFrame(this.worldTime);
+      }
+    }
     this.crashFlash = Math.max(0, this.crashFlash - dt * 2.2);
     this.cameraFlash = Math.max(0, this.cameraFlash - dt * 2.6);
     if (this.toast) {
@@ -2868,6 +3871,7 @@ export class TaxiGameEngine {
 
     if (this.phase === 'title') {
       this.titleOrbitAngle += dt * 0.18;
+      this.animateWaitingPassengers(dt);
       this.positionTaxiOnRoad();
       this.updateTraffic(dt, true);
       this.updatePolice(dt, true);
@@ -2915,6 +3919,40 @@ export class TaxiGameEngine {
           this.radioTimer = 32;
         }
       }
+    }
+
+    const isTransferring =
+      this.passengerStage === 'boarding_origin' ||
+      this.passengerStage === 'boarding_roadside' ||
+      this.passengerStage === 'alighting_dropoff';
+
+    if (isTransferring) {
+      // Smoothly hold vehicle still while passengers walk in/out of the door — ZERO glitches!
+      this.speed = THREE.MathUtils.damp(this.speed, 0, 6.5, dt);
+      this.yawVelocity = THREE.MathUtils.damp(this.yawVelocity, 0, 10, dt);
+      this.steerInput = THREE.MathUtils.damp(this.steerInput, 0, 8, dt);
+      this.steerAngle = THREE.MathUtils.damp(this.steerAngle, 0, 8, dt);
+      this.throttleDamped = THREE.MathUtils.damp(this.throttleDamped, 0, 10, dt);
+      this.pitchBody = THREE.MathUtils.damp(this.pitchBody, 0, 6, dt);
+      this.rollBody = THREE.MathUtils.damp(this.rollBody, 0, 6, dt);
+      this.driftingNow = false;
+      this.turboActive = false;
+      this.audio.setHorn(false);
+      this.audio.setScreech(0);
+      this.updateTraffic(dt, false, false);
+      this.updatePolice(dt, false);
+      this.positionTaxiOnRoad();
+      const finished = this.updatePassengerTransfer(dt, Math.abs(this.speed) * 3.6);
+      if (finished) return;
+      this.updateCamera(dt);
+      this.audio.updateEngine(
+        !this.engineStalled,
+        0.04,
+        0,
+        0.16,
+        this.activeVehicle.isElectric,
+      );
+      return;
     }
 
     const throttle = this.keys.throttle || this.touchInput.throttle ? 1 : 0;
@@ -3173,7 +4211,7 @@ export class TaxiGameEngine {
     let rbOuterHalfWidth = 0;
     if (nearRb) {
       const ds = this.s - nearRb.s;
-      rbOuterHalfWidth = Math.sqrt(Math.max(0, 18.8 * 18.8 - ds * ds));
+      rbOuterHalfWidth = Math.sqrt(Math.max(0, 22.4 * 22.4 - ds * ds));
       let dist = Math.hypot(ds, this.lateral);
       const carFootprintR = Math.max(this.taxiRig.halfWidth + 0.15, this.taxiRig.halfLength * 0.76);
       const minR = nearRb.radius + carFootprintR + 0.25;
@@ -3288,6 +4326,16 @@ export class TaxiGameEngine {
     this.bounceVel += -this.bounceY * 68 * dt;
     this.bounceVel *= Math.exp(-8.6 * dt);
     this.bounceY += this.bounceVel * dt;
+
+    // Realistic 2-axis spring pendulum sway on the hanging windshield charm
+    const targetSwayZ = THREE.MathUtils.clamp(-this.rollBody * 3.4 - this.steerInput * Math.min(1, Math.abs(this.speed) / 14) * 0.24, -0.45, 0.45);
+    const targetSwayX = THREE.MathUtils.clamp(accelPitch * 3.8 + (this.turboActive ? 0.26 : 0) + Math.max(-0.2, Math.min(0.2, this.bounceVel * 0.08)), -0.38, 0.38);
+    this.charmSwayZVel += (targetSwayZ - this.charmSwayZ) * 34 * dt;
+    this.charmSwayZVel *= Math.exp(-3.4 * dt);
+    this.charmSwayZ += this.charmSwayZVel * dt;
+    this.charmSwayXVel += (targetSwayX - this.charmSwayX) * 34 * dt;
+    this.charmSwayXVel *= Math.exp(-3.6 * dt);
+    this.charmSwayX += this.charmSwayXVel * dt;
     this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 2.2);
 
     // Fuel / Battery drain (much gentler so a full tank lasts comfortably!)
@@ -3529,51 +4577,71 @@ export class TaxiGameEngine {
       }
     }
 
-    // Roadside passenger pickup stops! Slow down near waving passengers to load them!
+    // Animate waving passengers at origin terminal & roadside pickup stops
+    this.animateWaitingPassengers(dt);
+
+    // Subtle visual pulse on departure emerald pickup bay pad while waiting
+    if (this.originPickupPad && this.passengerStage === 'waiting_origin') {
+      const mat = this.originPickupPad.material as THREE.MeshBasicMaterial;
+      mat.opacity = 0.3 + Math.sin(this.worldTime * 4.2) * 0.14;
+    }
+
+    // Origin terminal pickup trigger (must drive up & stop beside waving passengers!)
+    if (this.passengerStage === 'waiting_origin') {
+      const distOrigin = this.originPickupS - this.s;
+      if (Math.abs(distOrigin) < 11.5 && this.lateral > -0.6 && curSpeedKmh < 20) {
+        this.startOriginBoarding();
+        this.positionTaxiOnRoad();
+        this.updateCamera(dt);
+        return;
+      }
+      if (distOrigin < -14 && !this.warnedMissedOrigin) {
+        this.warnedMissedOrigin = true;
+        this.audio.playChime('warn');
+        this.showToast('تجاوزت الركاب في المجمع! ارجع قليلاً للخلف لتحميلهم', 'warn', 3.6);
+      }
+    }
+
+    // Roadside passenger pickup stops! Pull over & stop to trigger visible boarding animation!
     this.nearPickupStop = false;
     this.pickupWaitingCount = 0;
     const freeSeats = this.activeVehicle.seats - this.currentPassengers;
-    for (let i = 0; i < this.routeGeo.pickupStops.length; i++) {
-      const ps = this.routeGeo.pickupStops[i];
-      if (ps.picked) continue;
-      if (Math.abs(this.s - ps.s) < 18 && freeSeats > 0) {
-        this.nearPickupStop = true;
-        this.pickupWaitingCount = Math.min(freeSeats, ps.waitingCount);
-        if (Math.abs(this.speed) * 3.6 < 38 && this.lateral > 1.0) {
-          ps.picked = true;
-          const loaded = Math.min(freeSeats, ps.waitingCount);
-          this.currentPassengers += loaded;
-          const bonus = loaded * ps.bonusPerPax;
-          this.pickupsCount += loaded;
-          this.pickupBonus += bonus;
-          this.patience = Math.min(100, this.patience + 6);
-          const rig = this.pickupRigs[i];
-          if (rig) {
-            rig.passengersGroup.visible = false;
-            rig.glowPad.visible = false;
+    if (this.passengerStage === 'carrying') {
+      for (let i = 0; i < this.routeGeo.pickupStops.length; i++) {
+        const ps = this.routeGeo.pickupStops[i];
+        if (ps.picked) continue;
+        if (Math.abs(this.s - ps.s) < 18 && freeSeats > 0) {
+          this.nearPickupStop = true;
+          this.pickupWaitingCount = Math.min(freeSeats, ps.waitingCount);
+          if (Math.abs(this.s - ps.s) < 13 && curSpeedKmh < 24 && this.lateral > 0.7) {
+            this.startRoadsideBoarding(i, freeSeats);
+            this.positionTaxiOnRoad();
+            this.updateCamera(dt);
+            return;
           }
-          this.audio.playChime('clear');
-          this.showToast(`صعد +${loaded} راكب من ${ps.name}! (+${bonus} ₪ إضافي)`, 'good', 3.0);
         }
       }
     }
 
-    // Passenger drop-off bay check at destination city!
+    // Passenger drop-off bay check at destination city (triggers smooth exit walk onto platform!)
     const distToDrop = Math.abs(this.routeGeo.dropoffS - this.s);
-    this.nearDropoffBay = distToDrop < 16;
-    if (this.s >= this.routeGeo.dropoffS - 10 && Math.abs(this.speed) * 3.6 < 22) {
-      this.completeTrip();
-      return;
-    }
-    if (this.s >= this.routeGeo.dropoffS + 14) {
-      this.completeTrip();
-      return;
+    this.nearDropoffBay = this.passengerStage === 'carrying' && distToDrop < 18;
+    if (this.passengerStage === 'carrying') {
+      if (
+        (this.s >= this.routeGeo.dropoffS - 11 && curSpeedKmh < 24) ||
+        this.s >= this.routeGeo.dropoffS + 14
+      ) {
+        this.startDropoffAlighting();
+        this.positionTaxiOnRoad();
+        this.updateCamera(dt);
+        return;
+      }
     }
 
     this.updateTraffic(dt, false, horn);
     this.updatePolice(dt, false);
 
-    if (this.elapsedSeconds > this.routeGeo.length / 13) {
+    if (this.passengerStage === 'carrying' && this.elapsedSeconds > this.routeGeo.length / 13) {
       const pDrain = this.activeTrip ? PASSENGER_TYPES[this.activeTrip.passengerType].patienceDrainMult : 1;
       this.patience = Math.max(10, this.patience - dt * 1.0 * pDrain);
     }
@@ -3633,7 +4701,13 @@ export class TaxiGameEngine {
 
       if (dist < 68 && dist > 14 && !cp.warned) {
         cp.warned = true;
-        this.showToast(`أمامك ${cp.name} وحركة السير شغالة — قف لدورك أو خذ التحويلة يميناً`, 'warn', 3.2);
+        this.showToast(
+          cp.trafficJam
+            ? `أزمة سير متحركة على ${cp.name} — انتظر دورك مع حركة السيارات أو خذ التحويلة يميناً`
+            : `أمامك ${cp.name} وحركة السير شغالة — قف لدورك أو خذ التحويلة يميناً`,
+          'warn',
+          3.4,
+        );
       }
 
       if (onDetour && Math.abs(dist) < 8) {
@@ -3816,8 +4890,8 @@ export class TaxiGameEngine {
       car.speed = THREE.MathUtils.damp(car.speed, desiredSpeed, response, dt);
       car.s += car.speed * car.direction * dt;
 
-      // Safe wrap-around at route ends (only when clear of spawn end)
-      if (car.direction === 1 && car.s > this.routeGeo.length + 45) car.s = 35;
+      // Safe wrap-around at route ends (clear of departure pickup bay!)
+      if (car.direction === 1 && car.s > this.routeGeo.length + 45) car.s = 68;
       if (car.direction === -1 && car.s < 10) car.s = this.routeGeo.length - 10;
 
       let baseLat = car.direction === 1 ? LANE_OFFSET : -LANE_OFFSET;
@@ -3899,7 +4973,11 @@ export class TaxiGameEngine {
       car.mesh.rotation.y = cs.heading + (car.direction === -1 ? Math.PI : 0) - steerLead;
       car.mesh.rotation.x = -cBump.pitch * car.direction;
 
-      if (!ambientOnly) {
+      const isTransferring =
+        this.passengerStage === 'boarding_origin' ||
+        this.passengerStage === 'boarding_roadside' ||
+        this.passengerStage === 'alighting_dropoff';
+      if (!ambientOnly && !isTransferring) {
         const minS = this.taxiRig.halfLength + car.halfLength + 0.12;
         const minL = this.taxiRig.halfWidth + car.halfWidth + 0.08;
         const ds = this.s - car.s;
@@ -4002,6 +5080,32 @@ export class TaxiGameEngine {
       p.rig.group.rotation.x = -pBump.pitch * p.direction;
 
       if (!ambientOnly) {
+        // SOLID COLLISION WITH PATROL POLICE CRUISERS (no ghosting/penetrating through them!)
+        p.hitCooldown = Math.max(0, p.hitCooldown - dt);
+        const minS = this.taxiRig.halfLength + 2.38;
+        const minL = this.taxiRig.halfWidth + 1.02;
+        const ds = this.s - p.s;
+        const dl = this.lateral - p.lateral;
+        if (Math.abs(ds) < minS && Math.abs(dl) < minL) {
+          const penS = minS - Math.abs(ds);
+          const penL = minL - Math.abs(dl);
+          if (penS < penL * 1.45) {
+            this.s += (ds >= 0 ? 1 : -1) * (penS + 0.28);
+          } else {
+            this.lateral += (dl >= 0 ? 1 : -1) * (penL + 0.25);
+          }
+          if (p.hitCooldown <= 0) {
+            p.hitCooldown = 1.4;
+            const relSpeed = Math.abs(this.speed - targetSpeed * p.direction);
+            const dmg = Math.min(24, 10 + relSpeed * 0.55);
+            this.audio.playSiren();
+            this.applyCollision(dmg, Math.min(1, relSpeed / 18), 'اصطدام بدورية الشرطة! انتبه للسيارات الرسمية', true);
+            this.speed = ds >= 0 ? Math.max(targetSpeed * p.direction * 0.5, this.speed * 0.25) : this.speed * -0.28;
+            this.lateralVel += (dl < 0 ? -1 : 1) * Math.min(8.5, 4.6 + relSpeed * 0.2);
+            this.bounceVel = Math.max(this.bounceVel, 1.45);
+          }
+        }
+
         const ahead = p.s - this.s;
         if (ahead > -8 && ahead < 130) {
           const dAhead = Math.max(0, Math.round(ahead));
@@ -4053,6 +5157,42 @@ export class TaxiGameEngine {
         }
       }
     }
+
+    // SOLID COLLISION WITH PARKED/DISPATCHED AMBULANCES, POLICE & SERVICE TRUCKS!
+    for (const sv of this.solidParkedVehicles) {
+      sv.hitCooldown = Math.max(0, sv.hitCooldown - dt);
+      if (sv.policeRig) {
+        sv.policeRig.redLight.emissiveIntensity = flash ? 3.2 : 0.2;
+        sv.policeRig.blueLight.emissiveIntensity = flash ? 0.2 : 3.2;
+        sv.policeRig.redHalo.opacity = flash ? 0.44 : 0.04;
+        sv.policeRig.blueHalo.opacity = flash ? 0.04 : 0.44;
+      }
+      if (!ambientOnly) {
+        const minS = this.taxiRig.halfLength + sv.halfLength;
+        const minL = this.taxiRig.halfWidth + sv.halfWidth;
+        const ds = this.s - sv.s;
+        const dl = this.lateral - sv.lateral;
+        if (Math.abs(ds) < minS && Math.abs(dl) < minL) {
+          const penS = minS - Math.abs(ds);
+          const penL = minL - Math.abs(dl);
+          if (penS < penL * 1.45) {
+            this.s += (ds >= 0 ? 1 : -1) * (penS + 0.26);
+          } else {
+            this.lateral += (dl >= 0 ? 1 : -1) * (penL + 0.24);
+          }
+          if (sv.hitCooldown <= 0) {
+            sv.hitCooldown = 1.3;
+            const impactSpd = Math.abs(this.speed);
+            const dmg = Math.min(20, 8 + impactSpd * 0.48);
+            this.applyCollision(dmg, Math.min(1, impactSpd / 18), `اصطدام بـ ${sv.label}!`, true);
+            this.speed *= -0.32;
+            this.lateralVel += (dl < 0 ? -1 : 1) * Math.min(7.5, 4.0 + impactSpd * 0.2);
+            this.bounceVel = Math.max(this.bounceVel, 1.25);
+          }
+        }
+      }
+    }
+
     this.policeNearby = close;
     this.policeAheadMeters = closestAhead;
   }
@@ -4224,6 +5364,15 @@ export class TaxiGameEngine {
     if (this.phase === 'title') {
       const dist = 8.8;
       _tmpCamPos.set(tx + Math.sin(this.titleOrbitAngle) * dist, ty + 3.3, tz + Math.cos(this.titleOrbitAngle) * dist);
+      // Keep title orbit camera on open road / left side away from departure station walls
+      const titleLat = (_tmpCamPos.x - samp.x) * samp.rightX + (_tmpCamPos.z - samp.z) * samp.rightZ;
+      const clampedTitleLat = THREE.MathUtils.clamp(titleLat, -ROAD_HALF_WIDTH - 0.6, 3.6);
+      if (clampedTitleLat !== titleLat) {
+        const dLat = clampedTitleLat - titleLat;
+        _tmpCamPos.x += samp.rightX * dLat;
+        _tmpCamPos.z += samp.rightZ * dLat;
+        _tmpCamPos.y += 0.55;
+      }
       _tmpLookAt.set(tx, ty + 1.25, tz + 1.2);
       if (!this.camInitialized) {
         this.camPos.copy(_tmpCamPos);
@@ -4266,8 +5415,69 @@ export class TaxiGameEngine {
       _tmpLookAt.set(tx + fwdX * 12, ty + 1.55, tz + fwdZ * 12);
     }
 
-    const dampK = this.cameraMode === 'interior' || this.cameraMode === 'hood' ? 28 : 8;
-    if (!this.camInitialized || this.cameraMode === 'interior') {
+    const isTransferring =
+      this.passengerStage === 'boarding_origin' ||
+      this.passengerStage === 'boarding_roadside' ||
+      this.passengerStage === 'alighting_dropoff';
+    this.transferCamBlend = THREE.MathUtils.damp(this.transferCamBlend, isTransferring ? 1 : 0, 3.6, dt);
+
+    // Smoothly frame the right-side door & platform whenever passengers board or exit!
+    if (this.transferCamBlend > 0.01) {
+      const rx = -fwdZ;
+      const rz = fwdX;
+      const doorCamX = tx + rx * 6.4 - fwdX * 5.2;
+      const doorCamY = ty + 2.85;
+      const doorCamZ = tz + rz * 6.4 - fwdZ * 5.2;
+      const doorLookX = tx + rx * 1.9 + fwdX * 0.2;
+      const doorLookY = ty + 1.15;
+      const doorLookZ = tz + rz * 1.9 + fwdZ * 0.2;
+      _tmpCamPos.lerp(_tmpVec.set(doorCamX, doorCamY, doorCamZ), this.transferCamBlend);
+      const tLookX = THREE.MathUtils.lerp(_tmpLookAt.x, doorLookX, this.transferCamBlend);
+      const tLookY = THREE.MathUtils.lerp(_tmpLookAt.y, doorLookY, this.transferCamBlend);
+      const tLookZ = THREE.MathUtils.lerp(_tmpLookAt.z, doorLookZ, this.transferCamBlend);
+      _tmpLookAt.set(tLookX, tLookY, tLookZ);
+      targetFov = THREE.MathUtils.lerp(targetFov, 54, this.transferCamBlend);
+      // Reveal exterior taxi body while boarding/exiting if player was in interior camera
+      if (this.cameraMode === 'interior') {
+        const showExt = this.transferCamBlend > 0.18;
+        this.taxiRig.body.visible = showExt;
+        this.taxiRig.cockpitGroup.visible = !showExt;
+      }
+    } else if (this.cameraMode === 'interior') {
+      this.taxiRig.body.visible = false;
+      this.taxiRig.cockpitGroup.visible = true;
+    }
+
+    // Prevent exterior / chase / far / boarding cameras from ever clipping inside roadside houses or walls!
+    if ((this.cameraMode !== 'interior' && this.cameraMode !== 'hood') || this.transferCamBlend > 0.18) {
+      const cdx = _tmpCamPos.x - samp.x;
+      const cdz = _tmpCamPos.z - samp.z;
+      const fwdRoadX = Math.sin(samp.heading);
+      const fwdRoadZ = Math.cos(samp.heading);
+      const estCamS = Math.max(0, Math.min(this.routeGeo.length, this.s + cdx * fwdRoadX + cdz * fwdRoadZ));
+      const cSamp = this.routeGeo.sampleAt(estCamS, _tSample);
+      const rawCamLat = (_tmpCamPos.x - cSamp.x) * cSamp.rightX + (_tmpCamPos.z - cSamp.z) * cSamp.rightZ;
+      const maxCamLat = this.cameraMode === 'far' ? ROAD_HALF_WIDTH + 1.2 : ROAD_HALF_WIDTH + 2.2;
+      if (Math.abs(rawCamLat) > maxCamLat) {
+        const clampedLat = THREE.MathUtils.clamp(rawCamLat, -maxCamLat, maxCamLat);
+        const deltaLat = clampedLat - rawCamLat;
+        _tmpCamPos.x += cSamp.rightX * deltaLat;
+        _tmpCamPos.z += cSamp.rightZ * deltaLat;
+        if (!inTunnelCam) {
+          _tmpCamPos.y += Math.min(2.2, Math.abs(deltaLat) * 0.28);
+        }
+      }
+      const minCamY = cSamp.y + 1.85;
+      if (_tmpCamPos.y < minCamY) _tmpCamPos.y = minCamY;
+    }
+
+    const dampK =
+      this.transferCamBlend > 0.05
+        ? 4.6
+        : this.cameraMode === 'interior' || this.cameraMode === 'hood'
+          ? 28
+          : 8;
+    if (!this.camInitialized || (this.cameraMode === 'interior' && this.transferCamBlend <= 0.01)) {
       this.camPos.copy(_tmpCamPos);
       this.camLook.copy(_tmpLookAt);
       this.camInitialized = true;
@@ -4275,14 +5485,15 @@ export class TaxiGameEngine {
       this.camPos.x = THREE.MathUtils.damp(this.camPos.x, _tmpCamPos.x, dampK, dt);
       this.camPos.y = THREE.MathUtils.damp(this.camPos.y, _tmpCamPos.y, dampK, dt);
       this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _tmpCamPos.z, dampK, dt);
-      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _tmpLookAt.x, 12, dt);
-      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _tmpLookAt.y, 12, dt);
-      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _tmpLookAt.z, 12, dt);
+      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _tmpLookAt.x, 10, dt);
+      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _tmpLookAt.y, 10, dt);
+      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _tmpLookAt.z, 10, dt);
     }
 
     const sx = (Math.random() - 0.5) * this.shakeIntensity;
     const sy = (Math.random() - 0.5) * this.shakeIntensity;
-    _tmpVec.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z);
+    const floorY = this.cameraMode === 'interior' ? ty + 1.48 : ty + 1.45;
+    _tmpVec.set(this.camPos.x + sx, Math.max(floorY, this.camPos.y + sy), this.camPos.z);
     this.camera.position.copy(_tmpVec);
     this.camera.lookAt(this.camLook);
 
@@ -4358,7 +5569,7 @@ export class TaxiGameEngine {
       route,
       passengerType: pType,
       passengerName: this.activeTrip.passengerName,
-      passengers: this.currentPassengers,
+      passengers: this.deliveredPassengersCount || this.currentPassengers,
       pickupsCount: this.pickupsCount,
       pickupBonus: this.pickupBonus,
       durationSec: Math.round(this.elapsedSeconds),
@@ -4393,6 +5604,346 @@ export class TaxiGameEngine {
     this.cash += netCashAdded;
     this.callbacks.onTripComplete(summary);
     this.emitHud();
+  }
+
+  private buildPassengerAppearance(
+    pType: PassengerType,
+    idx: number,
+  ): {
+    shirtColor: number;
+    headStyle: 'kuffiyeh' | 'hijab' | 'hair_dark' | 'hair_brown' | 'cap';
+    hasBag: boolean;
+  } {
+    const map: Record<
+      PassengerType,
+      { shirts: number[]; heads: ('kuffiyeh' | 'hijab' | 'hair_dark' | 'hair_brown' | 'cap')[]; bag: boolean }
+    > = {
+      family: { shirts: [0x15803d, 0x9a3412, 0x7e22ce, 0x0f766e], heads: ['hijab', 'hair_dark', 'cap', 'hair_brown'], bag: true },
+      tourist: { shirts: [0x0284c7, 0xea580c, 0xd97706, 0x0891b2], heads: ['cap', 'hair_brown', 'hair_dark', 'hijab'], bag: true },
+      student: { shirts: [0x2563eb, 0x4f46e5, 0x059669, 0xdc2626], heads: ['hair_dark', 'hijab', 'cap', 'hair_brown'], bag: false },
+      business: { shirts: [0x1e293b, 0x334155, 0x1e3a8a, 0x27272a], heads: ['hair_dark', 'hair_brown', 'kuffiyeh', 'hair_dark'], bag: true },
+      medical: { shirts: [0xf8fafc, 0x0d9488, 0x0284c7, 0xe2e8f0], heads: ['hijab', 'hair_dark', 'kuffiyeh', 'hair_brown'], bag: false },
+    };
+    const spec = map[pType] ?? map.family;
+    return {
+      shirtColor: spec.shirts[idx % spec.shirts.length],
+      headStyle: spec.heads[idx % spec.heads.length],
+      hasBag: spec.bag && idx === 0,
+    };
+  }
+
+  private getCarDoorPoint(doorZ: number, sideOffsetFromCenter: number): { x: number; y: number; z: number } {
+    const wx = this.taxiRig ? this.taxiRig.root.position.x : 0;
+    const wy = this.taxiRig ? this.taxiRig.root.position.y : 0;
+    const wz = this.taxiRig ? this.taxiRig.root.position.z : 0;
+    const fwdX = Math.sin(this.worldYaw);
+    const fwdZ = Math.cos(this.worldYaw);
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+    return {
+      x: wx + rightX * sideOffsetFromCenter + fwdX * doorZ,
+      y: wy,
+      z: wz + rightZ * sideOffsetFromCenter + fwdZ * doorZ,
+    };
+  }
+
+  private animateWaitingPassengers(dt: number): void {
+    if (this.passengerStage === 'waiting_origin') {
+      for (let i = 0; i < this.originPassengers.length; i++) {
+        const a = this.originPassengers[i];
+        a.walkPhase += dt * 3.4;
+        updatePassengerPose(a.rig, 'idle_wave', a.walkPhase);
+      }
+    }
+    if (!this.routeGeo) return;
+    for (let i = 0; i < this.routeGeo.pickupStops.length; i++) {
+      const ps = this.routeGeo.pickupStops[i];
+      if (ps.picked) continue;
+      const rig = this.pickupRigs[i];
+      if (!rig || !rig.passengersGroup.visible) continue;
+      for (let j = 0; j < rig.passengerRigs.length; j++) {
+        updatePassengerPose(rig.passengerRigs[j], 'idle_wave', this.worldTime * 3.5 + i * 1.1 + j * 1.3);
+      }
+    }
+    // Gently stroll city sidewalk pedestrians back & forth for vibrant street life!
+    for (let i = 0; i < this.cityPedestrians.length; i++) {
+      const p = this.cityPedestrians[i];
+      p.s += p.dir * p.speed * dt;
+      if (p.s >= p.maxS) {
+        p.s = p.maxS;
+        p.dir = -1;
+      } else if (p.s <= p.minS) {
+        p.s = p.minS;
+        p.dir = 1;
+      }
+      const samp = this.routeGeo.sampleAt(p.s, _tSample);
+      p.rig.root.position.set(samp.x + samp.rightX * p.off, samp.y + 0.21, samp.z + samp.rightZ * p.off);
+      p.rig.root.rotation.y = samp.heading + (p.dir === 1 ? 0 : Math.PI);
+      p.phase += dt * 7.2;
+      updatePassengerPose(p.rig, 'walk', p.phase);
+    }
+  }
+
+  private startOriginBoarding(): void {
+    this.passengerStage = 'boarding_origin';
+    this.transferActors = this.originPassengers;
+    this.transferElapsed = 0;
+    this.transferDoorClosed = false;
+    const maxEnd = this.transferActors.reduce((m, a) => Math.max(m, a.delay + a.walkDur + a.doorDur), 1.8);
+    this.transferDuration = maxEnd + 0.35;
+    this.audio.playDoorSound('open');
+    this.showToast('الركاب يصعدون إلى السيارة...', 'good', 2.4);
+    this.emitHud();
+  }
+
+  private startRoadsideBoarding(stopIdx: number, freeSeats: number): void {
+    if (!this.routeGeo || !this.taxiRig) return;
+    const ps = this.routeGeo.pickupStops[stopIdx];
+    const rig = this.pickupRigs[stopIdx];
+    if (!rig) return;
+
+    ps.picked = true;
+    const toLoad = Math.min(freeSeats, ps.waitingCount, rig.passengerRigs.length);
+    this.transferSourceStopIdx = stopIdx;
+    this.transferRoadsideBonus = toLoad * ps.bonusPerPax;
+    rig.glowPad.visible = false;
+
+    const actors: TransferActor[] = [];
+    for (let i = 0; i < toLoad; i++) {
+      const pRig = rig.passengerRigs[i];
+      // Detach smoothly from stop group into worldGroup while preserving exact world position & yaw!
+      const wp = new THREE.Vector3();
+      pRig.root.getWorldPosition(wp);
+      const q = new THREE.Quaternion();
+      pRig.root.getWorldQuaternion(q);
+      this.worldGroup.add(pRig.root);
+      pRig.root.position.copy(wp);
+      pRig.root.quaternion.copy(q);
+
+      actors.push({
+        rig: pRig,
+        startX: wp.x,
+        startY: wp.y,
+        startZ: wp.z,
+        targetX: wp.x,
+        targetY: wp.y,
+        targetZ: wp.z,
+        delay: i * 0.52,
+        walkDur: 1.25,
+        doorDur: 0.5,
+        doorZ: i % 2 === 0 ? -0.35 : 0.28,
+        mode: 'enter',
+        done: false,
+        counted: false,
+        walkPhase: i * 0.8,
+        shirtColor: 0x0f766e,
+        headStyle: 'hair_dark',
+        hasBag: false,
+      });
+    }
+
+    this.passengerStage = 'boarding_roadside';
+    this.transferActors = actors;
+    this.transferElapsed = 0;
+    this.transferDoorClosed = false;
+    const maxEnd = actors.reduce((m, a) => Math.max(m, a.delay + a.walkDur + a.doorDur), 1.6);
+    this.transferDuration = maxEnd + 0.3;
+    this.audio.playDoorSound('open');
+    this.showToast(`صعود +${toLoad} راكب من ${ps.name}...`, 'good', 2.2);
+    this.emitHud();
+  }
+
+  private startDropoffAlighting(): void {
+    if (!this.routeGeo || !this.taxiRig || !this.activeTrip) return;
+    this.passengerStage = 'alighting_dropoff';
+    this.transferActors = [];
+    this.transferElapsed = 0;
+    this.transferDoorClosed = false;
+    this.deliveredPassengersCount = this.currentPassengers;
+
+    const exitCount = Math.min(4, Math.max(1, this.currentPassengers));
+    const dropSamp = this.routeGeo.sampleAt(this.routeGeo.dropoffS, _tSample);
+
+    for (let i = 0; i < exitCount; i++) {
+      const saved = this.lastPaxPalette[i] ?? this.buildPassengerAppearance(this.activeTrip.passengerType, i);
+      const rig = buildAnimatedPassenger({
+        shirtColor: saved.shirtColor,
+        headStyle: saved.headStyle,
+        hasBag: saved.hasBag,
+        scale: 0.96 + (i % 2) * 0.05,
+      });
+      const doorZ = i % 2 === 0 ? -0.35 : 0.28;
+      const startDoor = this.getCarDoorPoint(doorZ, this.taxiRig.halfWidth - 0.12);
+      const targetS = this.routeGeo.dropoffS - ((exitCount - 1) * 0.72) + i * 1.44;
+      const tSamp = this.routeGeo.sampleAt(targetS, _sample);
+      const targetOff = 12.85;
+      const tx = tSamp.x + tSamp.rightX * targetOff;
+      const tz = tSamp.z + tSamp.rightZ * targetOff;
+      const ty = Math.max(dropSamp.y, tSamp.y) + 0.36;
+
+      rig.root.position.set(startDoor.x, startDoor.y, startDoor.z);
+      rig.root.scale.setScalar(0.54 * rig.baseScale);
+      rig.root.visible = false;
+      this.worldGroup.add(rig.root);
+
+      this.transferActors.push({
+        rig,
+        startX: startDoor.x,
+        startY: startDoor.y,
+        startZ: startDoor.z,
+        targetX: tx,
+        targetY: ty,
+        targetZ: tz,
+        delay: i * 0.52,
+        walkDur: 1.45,
+        doorDur: 0.52,
+        doorZ,
+        mode: 'exit',
+        done: false,
+        counted: false,
+        walkPhase: i * 0.7,
+        shirtColor: saved.shirtColor,
+        headStyle: saved.headStyle,
+        hasBag: saved.hasBag,
+      });
+    }
+
+    const maxEnd = this.transferActors.reduce((m, a) => Math.max(m, a.delay + a.doorDur + a.walkDur), 2.1);
+    this.transferDuration = maxEnd + 0.35;
+    this.audio.playDoorSound('open');
+    this.showToast('وصلت إلى المجمع — ينزل الركاب الآن...', 'good', 2.6);
+    this.emitHud();
+  }
+
+  /** Advances active boarding/alighting animations. Returns true if trip just finished. */
+  private updatePassengerTransfer(dt: number, _curSpeedKmh: number): boolean {
+    if (!this.taxiRig) return false;
+    this.transferElapsed += dt;
+
+    for (let i = 0; i < this.transferActors.length; i++) {
+      const a = this.transferActors[i];
+      const localT = this.transferElapsed - a.delay;
+      const outer = this.getCarDoorPoint(a.doorZ, this.taxiRig.halfWidth + 0.58);
+      const inner = this.getCarDoorPoint(a.doorZ, this.taxiRig.halfWidth - 0.14);
+
+      if (a.mode === 'enter') {
+        if (localT < 0) {
+          a.walkPhase += dt * 3.4;
+          updatePassengerPose(a.rig, 'idle_wave', a.walkPhase);
+          continue;
+        }
+        if (localT <= a.walkDur) {
+          const u = THREE.MathUtils.clamp(localT / a.walkDur, 0, 1);
+          const ease = u * u * (3 - 2 * u);
+          const x = THREE.MathUtils.lerp(a.startX, outer.x, ease);
+          const z = THREE.MathUtils.lerp(a.startZ, outer.z, ease);
+          // Step cleanly down the raised concrete curb during first ~28% of walk
+          const curbT = THREE.MathUtils.clamp(u / 0.28, 0, 1);
+          const y = THREE.MathUtils.lerp(a.startY, outer.y, curbT);
+          a.rig.root.position.set(x, y, z);
+          a.rig.root.rotation.y = Math.atan2(outer.x - x, outer.z - z);
+          a.rig.root.scale.setScalar(a.rig.baseScale);
+          a.walkPhase += dt * 10.5;
+          updatePassengerPose(a.rig, 'walk', a.walkPhase);
+        } else if (localT <= a.walkDur + a.doorDur) {
+          const u = THREE.MathUtils.clamp((localT - a.walkDur) / a.doorDur, 0, 1);
+          const ease = u * u * (3 - 2 * u);
+          const x = THREE.MathUtils.lerp(outer.x, inner.x, ease);
+          const z = THREE.MathUtils.lerp(outer.z, inner.z, ease);
+          a.rig.root.position.set(x, outer.y, z);
+          a.rig.root.rotation.y = Math.atan2(inner.x - outer.x, inner.z - outer.z);
+          // Smooth crouch + subtle shrink inside final cabin threshold so ZERO roof clipping!
+          const shrink = u > 0.55 ? THREE.MathUtils.lerp(1, 0.52, (u - 0.55) / 0.45) : 1;
+          a.rig.root.scale.setScalar(a.rig.baseScale * shrink);
+          updatePassengerPose(a.rig, 'crouch', 0, Math.sin(u * Math.PI * 0.65));
+        } else if (!a.done) {
+          a.done = true;
+          a.rig.root.visible = false;
+          if (!a.counted) {
+            a.counted = true;
+            this.currentPassengers = Math.min(this.activeVehicle?.seats ?? 7, this.currentPassengers + 1);
+            this.audio.playChime('click');
+            this.emitHud();
+          }
+        }
+      } else {
+        // EXIT mode (dropoff at destination terminal)
+        if (localT < 0) {
+          a.rig.root.visible = false;
+          continue;
+        }
+        a.rig.root.visible = true;
+        if (localT <= a.doorDur) {
+          const u = THREE.MathUtils.clamp(localT / a.doorDur, 0, 1);
+          const ease = u * u * (3 - 2 * u);
+          const x = THREE.MathUtils.lerp(inner.x, outer.x, ease);
+          const z = THREE.MathUtils.lerp(inner.z, outer.z, ease);
+          a.rig.root.position.set(x, outer.y, z);
+          a.rig.root.rotation.y = Math.atan2(outer.x - inner.x, outer.z - inner.z);
+          const grow = u < 0.45 ? THREE.MathUtils.lerp(0.52, 1, u / 0.45) : 1;
+          a.rig.root.scale.setScalar(a.rig.baseScale * grow);
+          updatePassengerPose(a.rig, 'crouch', 0, 1 - u);
+          if (!a.counted && u >= 0.85) {
+            a.counted = true;
+            this.currentPassengers = Math.max(0, this.currentPassengers - 1);
+            this.audio.playChime('click');
+          }
+        } else if (localT <= a.doorDur + a.walkDur) {
+          const u = THREE.MathUtils.clamp((localT - a.doorDur) / a.walkDur, 0, 1);
+          const ease = u * u * (3 - 2 * u);
+          const x = THREE.MathUtils.lerp(outer.x, a.targetX, ease);
+          const z = THREE.MathUtils.lerp(outer.z, a.targetZ, ease);
+          // Step cleanly UP onto the raised terminal platform during final 28% of walk
+          const curbT = THREE.MathUtils.clamp((u - 0.72) / 0.28, 0, 1);
+          const y = THREE.MathUtils.lerp(outer.y, a.targetY, curbT);
+          a.rig.root.position.set(x, y, z);
+          a.rig.root.rotation.y = Math.atan2(a.targetX - x, a.targetZ - z);
+          a.rig.root.scale.setScalar(a.rig.baseScale);
+          a.walkPhase += dt * 10.5;
+          updatePassengerPose(a.rig, 'walk', a.walkPhase);
+        } else {
+          a.done = true;
+          a.rig.root.position.set(a.targetX, a.targetY, a.targetZ);
+          a.walkPhase += dt * 2.2;
+          updatePassengerPose(a.rig, 'idle_wait', a.walkPhase);
+        }
+      }
+    }
+
+    if (this.transferElapsed >= this.transferDuration - 0.16 && !this.transferDoorClosed) {
+      this.transferDoorClosed = true;
+      this.audio.playDoorSound('close');
+    }
+
+    if (this.transferElapsed >= this.transferDuration) {
+      if (this.passengerStage === 'boarding_origin') {
+        this.passengerStage = 'carrying';
+        if (this.originPickupPad) this.originPickupPad.visible = false;
+        this.transferActors = [];
+        this.audio.playChime('clear');
+        const destName = this.activeTrip ? CITIES[this.activeTrip.route.to].name : '';
+        this.showToast(`صعد ${this.currentPassengers} راكب — انطلق نحو ${destName}!`, 'good', 3.4);
+        this.emitHud();
+      } else if (this.passengerStage === 'boarding_roadside') {
+        const loaded = this.transferActors.length;
+        const stopName = this.routeGeo?.pickupStops[this.transferSourceStopIdx]?.name ?? 'الموقف';
+        this.pickupsCount += loaded;
+        this.pickupBonus += this.transferRoadsideBonus;
+        this.patience = Math.min(100, this.patience + 6);
+        this.passengerStage = 'carrying';
+        this.transferActors = [];
+        this.transferSourceStopIdx = -1;
+        this.audio.playChime('clear');
+        this.showToast(`صعد +${loaded} راكب من ${stopName}! (+${this.transferRoadsideBonus} ₪ إضافي)`, 'good', 3.0);
+        this.transferRoadsideBonus = 0;
+        this.emitHud();
+      } else if (this.passengerStage === 'alighting_dropoff') {
+        this.transferActors = [];
+        this.completeTrip();
+        return true;
+      }
+    }
+    return false;
   }
 
   private computeGear(speedKmh: number): { gear: string; rpmPct: number } {
@@ -4493,6 +6044,14 @@ export class TaxiGameEngine {
       maxSeats: this.activeVehicle?.seats ?? 4,
       passengerType: this.activeTrip?.passengerType ?? 'family',
       passengerName: this.activeTrip?.passengerName ?? '',
+      passengerStage: this.passengerStage,
+      passengerStageProgress:
+        this.passengerStage === 'boarding_origin' ||
+        this.passengerStage === 'boarding_roadside' ||
+        this.passengerStage === 'alighting_dropoff'
+          ? Math.min(1, Math.max(0, this.transferElapsed / Math.max(0.1, this.transferDuration)))
+          : 0,
+      pickupBayDistance: Math.round(this.originPickupS - this.s),
       cameraMode: this.cameraMode,
       headlightsOn: this.headlightsOn,
       driftMode: this.driftMode,
@@ -4666,6 +6225,37 @@ export class TaxiGameEngine {
     };
   }
 
+  public applyCustomization(plateText: string, plateStyle: LicensePlateStyle, charmId: WindshieldCharmId): void {
+    this.plateText = (plateText || '6-1234-P').trim().slice(0, 10);
+    this.plateStyle = plateStyle;
+    this.windshieldCharm = charmId;
+    this.syncRigCustomization();
+  }
+
+  private syncRigCustomization(): void {
+    if (!this.taxiRig) return;
+    // Swap license plate texture live on BOTH front and rear plates
+    const newPlateTex = this.textures.makeLicensePlate(this.plateText, this.plateStyle);
+    this.taxiRig.plateMat.map = newPlateTex;
+    this.taxiRig.plateMat.needsUpdate = true;
+
+    // Swap hanging windshield charm beneath the rearview mirror
+    const holder = this.taxiRig.charmHolder;
+    while (holder.children.length > 0) {
+      const child = holder.children[0];
+      child.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          m.geometry.dispose();
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          mats.forEach((mat) => mat.dispose());
+        }
+      });
+      holder.remove(child);
+    }
+    holder.add(buildWindshieldCharm(this.windshieldCharm));
+  }
+
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
@@ -4689,6 +6279,8 @@ export class TaxiGameEngine {
     this.textures.dispose();
     this.pmrem.dispose();
     this.audio.dispose();
+    this.ledTexture?.dispose();
+    this.ledTexture = null;
     this.renderer.dispose();
   }
 }
