@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GameAudio } from './audio';
 import { attachGlbInto, configureGlbRenderer, preloadAllGlbModels } from './glbAssets';
 import {
@@ -14,6 +13,7 @@ import {
   buildCitrusTree,
   buildCityArch,
   buildCityCafeSet,
+  buildCityIconicInstitution,
   buildCityLandmark,
   buildClosedRoadblock,
   buildCypressTree,
@@ -337,6 +337,16 @@ export class TaxiGameEngine {
   }> = [];
   private softPuffTex: THREE.CanvasTexture | null = null;
   private dustMoteTex: THREE.CanvasTexture | null = null;
+  private sunRayGroup = new THREE.Group();
+  private sunRayMats: THREE.MeshBasicMaterial[] = [];
+  private sunMotesPoints: THREE.Points | null = null;
+  private sunMotesMat: THREE.PointsMaterial | null = null;
+  private hdriEnvCache = new Map<TimeOfDay, THREE.WebGLRenderTarget>();
+  private currentDpr = 1;
+  private maxDpr = 1.5;
+  private perfFrameAccum = 0;
+  private perfFrameCount = 0;
+  private perfAdjustCooldown = 0;
   private roadMat: THREE.MeshStandardMaterial | null = null;
   private taxiRig: PlayerTaxiRig | null = null;
   private checkpointRigs: CheckpointRig[] = [];
@@ -492,10 +502,11 @@ export class TaxiGameEngine {
   private ledTexture: THREE.CanvasTexture | null = null;
   private ledAnimTimer = 0;
   private ledActive = false;
+  private ledWorldS = -9999;
 
   // Player customization (persisted in SaveState)
   private plateText = '6-1234-P';
-  private plateStyle: LicensePlateStyle = 'pal_green';
+  private plateStyle: LicensePlateStyle = 'pal_taxi';
   private windshieldCharm: WindshieldCharmId = 'olive_tasbih';
   private charmSwayX = 0;
   private charmSwayXVel = 0;
@@ -563,7 +574,22 @@ export class TaxiGameEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    const isCoarsePhone =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 768);
+    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
+    const mem = typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory || 4 : 4;
+    const isLowPowerDevice = isCoarsePhone && (cores <= 4 || mem <= 4);
+
+    this.maxDpr = this.isSoftwareGl
+      ? 1
+      : isLowPowerDevice
+        ? 1.0
+        : isCoarsePhone
+          ? Math.min(window.devicePixelRatio || 1, 1.25)
+          : Math.min(window.devicePixelRatio || 1, 1.5);
+    this.currentDpr = this.maxDpr;
+    this.renderer.setPixelRatio(this.currentDpr);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     configureGlbRenderer(this.renderer);
@@ -576,24 +602,26 @@ export class TaxiGameEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(58, 1, 0.15, 720);
+    this.camera = new THREE.PerspectiveCamera(58, 1, 0.15, isCoarsePhone ? 460 : 580);
 
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.pmrem.compileEquirectangularShader();
 
     this.sunLight = new THREE.DirectionalLight(0xfff0cc, 2.35);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.width = 1024;
-    this.sunLight.shadow.mapSize.height = 1024;
+    const shadowSize = isLowPowerDevice ? 512 : 1024;
+    this.sunLight.shadow.mapSize.width = shadowSize;
+    this.sunLight.shadow.mapSize.height = shadowSize;
+    this.sunLight.shadow.radius = isLowPowerDevice ? 2.5 : 3.5;
     this.sunLight.shadow.camera.near = 1;
-    this.sunLight.shadow.camera.far = 220;
-    const d = 52;
+    this.sunLight.shadow.camera.far = 180;
+    const d = 42;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.03;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -602,6 +630,7 @@ export class TaxiGameEngine {
 
     this.scene.add(this.worldGroup);
     this.scene.add(this.dustGroup);
+    this.scene.add(this.sunRayGroup);
 
     this.textures = createTexturePack(this.renderer.capabilities.getMaxAnisotropy());
     this.audio = new GameAudio();
@@ -651,9 +680,11 @@ export class TaxiGameEngine {
       this.sparkPool.push({ mesh, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.42 });
     }
 
-    // Rain & mountain dust atmospheric particle systems
+    // Rain, mountain dust, volumetric sun shafts & golden sunlit motes
     this.buildRainSystem();
     this.buildMountainDustSystem();
+    this.buildVolumetricSunRays();
+    this.buildSunMoteSystem();
 
     this.handleResize();
     this.bindEvents();
@@ -1506,7 +1537,29 @@ export class TaxiGameEngine {
       sunInt *= 0.72;
     }
 
-    this.scene.background = new THREE.Color(skyColor);
+    const skyTex = this.textures.makeHdriSkyTexture(timeOfDay);
+    this.scene.background =
+      weather === 'rain' || weather === 'fog' ? new THREE.Color(skyColor) : skyTex;
+
+    // Cached HDRI PMREM reflections for glossy glass, metallic paint, gold domes & wet asphalt
+    let envRt = this.hdriEnvCache.get(timeOfDay);
+    if (!envRt) {
+      envRt = this.pmrem.fromEquirectangular(skyTex);
+      this.hdriEnvCache.set(timeOfDay, envRt);
+    }
+    this.scene.environment = envRt.texture;
+    const envStrength =
+      timeOfDay === 'night'
+        ? 0.65
+        : timeOfDay === 'sunset'
+          ? weather === 'rain'
+            ? 0.85
+            : 1.28
+          : weather === 'rain'
+            ? 0.82
+            : 1.18;
+    this.scene.environmentIntensity = envStrength;
+
     this.scene.fog = new THREE.FogExp2(fogColor, fogDens);
     this.sunLight.color.setHex(p.sunColor);
     this.sunLight.intensity = sunInt;
@@ -1519,8 +1572,19 @@ export class TaxiGameEngine {
     if (this.rainFarLines) this.rainFarLines.visible = weather === 'rain';
     this.audio.setRain(weather === 'rain' && this.phase === 'playing' && !this.inTunnel);
     if (this.roadMat) {
-      this.roadMat.roughness = weather === 'rain' ? 0.26 : 0.86;
-      this.roadMat.metalness = weather === 'rain' ? 0.3 : 0.04;
+      // Keep linear roughnessMap active permanently (avoids shader recompilation on weather switch)
+      this.roadMat.roughness = weather === 'rain' ? 0.34 : 1.0;
+      this.roadMat.metalness = weather === 'rain' ? 0.38 : 0.05;
+      this.roadMat.envMapIntensity = weather === 'rain' ? 1.85 : 0.85;
+    }
+    // Tint volumetric sun rays & golden motes for morning / sunset / midday
+    const rayTint =
+      timeOfDay === 'sunset' ? 0xffb36c : timeOfDay === 'morning' ? 0xffe6b0 : 0xfff5db;
+    for (const rm of this.sunRayMats) {
+      rm.color.setHex(rayTint);
+    }
+    if (this.sunMotesMat) {
+      this.sunMotesMat.color.setHex(timeOfDay === 'sunset' ? 0xffcb82 : 0xfff0c4);
     }
     // Tint mountain dust motes & haze to match terrain theme + time of day
     const theme = this.routeGeo?.route.theme ?? 'mountains';
@@ -1579,6 +1643,7 @@ export class TaxiGameEngine {
     this.lastPaxPalette = [];
     this.cityPedestrians = [];
     this.ledActive = false;
+    this.ledWorldS = -9999;
     this.transferSourceStopIdx = -1;
     this.transferCamBlend = 0;
   }
@@ -1718,13 +1783,16 @@ export class TaxiGameEngine {
         transparent: true,
         opacity: 0.42,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       }),
     );
     pickupPad.rotation.order = 'YXZ';
     pickupPad.rotation.set(-Math.PI / 2, depComplexSample.heading, 0);
     pickupPad.position.set(
       depComplexSample.x + depComplexSample.rightX * LANE_OFFSET,
-      depComplexSample.y + 0.06,
+      depComplexSample.y + 0.07,
       depComplexSample.z + depComplexSample.rightZ * LANE_OFFSET,
     );
     this.originPickupPad = pickupPad;
@@ -1744,7 +1812,7 @@ export class TaxiGameEngine {
       });
       const ps = this.originPickupS - ((originWaitCount - 1) * 0.72) + i * 1.44;
       const pSamp = this.routeGeo.sampleAt(ps, _tSample);
-      const pOff = 12.85; // Exact edge of raised terminal platform with widened 8.6m road
+      const pOff = 14.15; // Safely standing flush on top of raised stone terminal platform (zero curb clip!)
       const wx = pSamp.x + pSamp.rightX * pOff;
       const wz = pSamp.z + pSamp.rightZ * pOff;
       const wy = pSamp.y + 0.36;
@@ -1795,6 +1863,17 @@ export class TaxiGameEngine {
       depMark.position.set(depMarkSamp.x + depMarkSamp.rightX * depMarkOff, depMarkSamp.y, depMarkSamp.z + depMarkSamp.rightZ * depMarkOff);
       depMark.rotation.y = depMarkSamp.heading;
       this.worldGroup.add(depMark);
+      const depInst = buildCityIconicInstitution(fromCity.id, this.textures);
+      if (depInst) {
+        const instS = 142;
+        if (!this.routeGeo.inTunnelZone(instS, 30) && !this.routeGeo.roundabouts.some((r) => Math.abs(instS - r.s) < 38)) {
+          const iSamp = this.routeGeo.sampleAt(instS, _tSample);
+          const iOff = -(ROAD_HALF_WIDTH + 4.8);
+          depInst.position.set(iSamp.x + iSamp.rightX * iOff, iSamp.y, iSamp.z + iSamp.rightZ * iOff);
+          depInst.rotation.y = iSamp.heading + Math.PI;
+          this.worldGroup.add(depInst);
+        }
+      }
       this.populateCitySkyline(this.routeGeo, 0, 140, 20, true);
     }
 
@@ -1830,6 +1909,17 @@ export class TaxiGameEngine {
       destMark.position.set(destMarkSamp.x + destMarkSamp.rightX * destMarkOff, destMarkSamp.y, destMarkSamp.z + destMarkSamp.rightZ * destMarkOff);
       destMark.rotation.y = destMarkSamp.heading;
       this.worldGroup.add(destMark);
+      const destInst = buildCityIconicInstitution(destCity.id, this.textures);
+      if (destInst) {
+        const instS = Math.min(this.routeGeo.dropoffS - 72, this.routeGeo.cityStartS + 148);
+        if (!this.routeGeo.inTunnelZone(instS, 30) && !this.routeGeo.roundabouts.some((r) => Math.abs(instS - r.s) < 38)) {
+          const iSamp = this.routeGeo.sampleAt(instS, _tSample);
+          const iOff = -(ROAD_HALF_WIDTH + 4.8);
+          destInst.position.set(iSamp.x + iSamp.rightX * iOff, iSamp.y, iSamp.z + iSamp.rightZ * iOff);
+          destInst.rotation.y = iSamp.heading + Math.PI;
+          this.worldGroup.add(destInst);
+        }
+      }
     }
 
     // Place full authentic Qalqilya corridor sequence (Funduq -> Azzun -> Gas -> Nabi Ilyas -> Checkpoint+Settlement -> Olive Roundabout -> Olive Cafe -> Garage Signs -> Al-Firdaws past garage!)
@@ -1859,6 +1949,7 @@ export class TaxiGameEngine {
     });
 
     this.populateCitySkyline(this.routeGeo, this.routeGeo.cityStartS + 14, this.routeGeo.dropoffS + 100, 46, true);
+    this.optimizeWorldPerformance();
 
     // Player taxi
     this.taxiRig = buildPlayerTaxi(vehicle, this.textures);
@@ -2033,7 +2124,7 @@ export class TaxiGameEngine {
       if (geo.inTunnelZone(ps, 26) || geo.roundabouts.some((r) => Math.abs(ps - r.s) < 34)) continue;
       if (side === 1 && (ps < 46 || Math.abs(ps - geo.dropoffS) < 24)) continue;
       const samp = geo.sampleAt(ps, _tSample);
-      const off = side * (ROAD_HALF_WIDTH + 2.8);
+      const off = side * (ROAD_HALF_WIDTH + 3.25);
       const rig = buildAnimatedPassenger({
         shirtColor: pedShirts[(i + (fromS > 200 ? 2 : 0)) % pedShirts.length],
         headStyle: pedHeads[i % pedHeads.length],
@@ -2261,6 +2352,7 @@ export class TaxiGameEngine {
       ledRig.rotation.y = ledSamp.heading + Math.PI;
       this.worldGroup.add(ledRig);
       this.ledActive = true;
+      this.ledWorldS = ledS;
       this.renderAnimatedLedFrame(this.worldTime);
     }
   }
@@ -2411,7 +2503,7 @@ export class TaxiGameEngine {
         if (geo.inTunnelZone(ps, 24)) continue;
         const pSamp = geo.sampleAt(ps, _sample);
         const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
-        const off = side * (ROAD_HALF_WIDTH + 2.8);
+        const off = side * (ROAD_HALF_WIDTH + 3.25);
         const rig = buildAnimatedPassenger({
           shirtColor: [0x047857, 0xdc2626, 0x2563eb, 0xd97706][i],
           headStyle: i % 2 === 0 ? 'kuffiyeh' : 'hijab',
@@ -2447,7 +2539,7 @@ export class TaxiGameEngine {
         const ps = cor.oliveCafeS - 12 + i * 8;
         if (geo.inTunnelZone(ps, 24)) continue;
         const pSamp = geo.sampleAt(ps, _sample);
-        const off = ROAD_HALF_WIDTH + 2.6;
+        const off = ROAD_HALF_WIDTH + 3.2;
         const rig = buildAnimatedPassenger({
           shirtColor: [0x15803d, 0x1e40af, 0xb91c1c, 0x7c3aed][i],
           headStyle: ['hair_dark', 'hijab', 'cap', 'hair_brown'][i] as 'hair_dark' | 'hijab' | 'cap' | 'hair_brown',
@@ -2588,9 +2680,11 @@ export class TaxiGameEngine {
     this.roadMat = new THREE.MeshStandardMaterial({
       map: this.textures.asphalt,
       bumpMap: this.textures.asphaltBump,
-      bumpScale: 0.04,
-      roughness: 0.86,
-      metalness: 0.04,
+      bumpScale: 0.14,
+      roughnessMap: this.textures.asphaltRoughness,
+      roughness: 1.0,
+      metalness: 0.05,
+      envMapIntensity: 0.85,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -3510,46 +3604,67 @@ export class TaxiGameEngine {
 
   private spawnTrafficAndPolice(geo: RouteGeometry): void {
     const palette = [0xf2f0eb, 0xd1d5db, 0x3b82f6, 0x991b1b, 0x1f2937, 0x6b7280, 0x15803d, 0x92400e];
-    // Pure civilian Palestinian traffic! Military/armored SUVs stay strictly at checkpoints.
-    const civilianKinds: TrafficKind[] = ['sedan', 'sedan', 'pickup', 'minibus', 'sedan', 'pickup'];
+    // Pure civilian Palestinian traffic with richer variety: sedans, pickups, minibuses & vans!
+    const civilianKinds: TrafficKind[] = ['sedan', 'pickup', 'minibus', 'van', 'sedan', 'pickup', 'van'];
 
-    const count = Math.min(18, Math.max(12, Math.round(geo.length / 135)));
+    const count = Math.min(22, Math.max(15, Math.round(geo.length / 115)));
+    let spawnedCityBus = false;
+    let spawnedTouristBus = false;
     let spawnedCargo = false;
     let spawnedDelivery = false;
     let spawnedAmb = false;
 
     for (let i = 0; i < count; i++) {
       let kind: TrafficKind = civilianKinds[i % civilianKinds.length];
-      // Sprinkle properly oriented forward-facing cargo & delivery trucks + ambulance
-      if (!spawnedCargo && i === Math.floor(count * 0.32)) {
+      // Sprinkle iconic large Palestinian buses, cargo & delivery trucks + ambulance
+      if (!spawnedCityBus && i === Math.floor(count * 0.16)) {
+        kind = 'city_bus';
+        spawnedCityBus = true;
+      } else if (!spawnedCargo && i === Math.floor(count * 0.34)) {
         kind = 'cargo_truck';
         spawnedCargo = true;
-      } else if (!spawnedDelivery && i === Math.floor(count * 0.55)) {
+      } else if (!spawnedTouristBus && i === Math.floor(count * 0.52)) {
+        kind = 'tourist_bus';
+        spawnedTouristBus = true;
+      } else if (!spawnedDelivery && i === Math.floor(count * 0.68)) {
         kind = 'delivery_truck';
         spawnedDelivery = true;
-      } else if (!spawnedAmb && i === Math.floor(count * 0.78)) {
+      } else if (!spawnedAmb && i === Math.floor(count * 0.84)) {
         kind = 'ambulance';
         spawnedAmb = true;
       }
 
+      const isBus = kind === 'city_bus' || kind === 'tourist_bus';
       const isTruck = kind === 'cargo_truck' || kind === 'delivery_truck';
       const color =
-        kind === 'minibus' || kind === 'ambulance'
+        kind === 'minibus' || kind === 'ambulance' || kind === 'tourist_bus'
           ? 0xf2f0eb
-          : palette[(geo.route.seed + i * 3) % palette.length];
+          : kind === 'city_bus'
+            ? i % 2 === 0
+              ? 0xf5f5f0
+              : 0xe5f3ea
+            : kind === 'van'
+              ? i % 2 === 0
+                ? 0xf1f5f9
+                : 0xcbd5e1
+              : palette[(geo.route.seed + i * 3) % palette.length];
       const direction: 1 | -1 = i % 2 === 0 ? -1 : 1;
       const laneLat = direction === 1 ? LANE_OFFSET : -LANE_OFFSET;
       const s = 140 + (i / count) * (geo.length - 280);
       const mesh = buildTrafficCar(kind, color, this.textures);
       this.worldGroup.add(mesh);
 
-      const baseSpeed = isTruck
-        ? 11.2
-        : kind === 'ambulance'
-          ? 18.0
-          : direction === 1
-            ? 12.5 + (i % 4) * 1.6
-            : 14.5 + (i % 4) * 1.8;
+      const baseSpeed = isBus
+        ? 10.6
+        : isTruck
+          ? 11.2
+          : kind === 'ambulance'
+            ? 18.0
+            : kind === 'van'
+              ? 13.4
+              : direction === 1
+                ? 12.5 + (i % 4) * 1.6
+                : 14.5 + (i % 4) * 1.8;
       this.traffic.push({
         mesh,
         s,
@@ -3558,16 +3673,23 @@ export class TaxiGameEngine {
         speed: baseSpeed,
         baseSpeed,
         direction,
-        halfWidth: isTruck ? 1.32 : kind === 'ambulance' || kind === 'minibus' ? 1.08 : 0.96,
-        halfLength: isTruck
-          ? 4.05
-          : kind === 'ambulance'
-            ? 3.05
-            : kind === 'minibus'
-              ? 2.65
-              : kind === 'pickup'
-                ? 2.45
-                : 2.25,
+        halfWidth: isBus ? 1.38 : isTruck ? 1.32 : kind === 'ambulance' || kind === 'minibus' || kind === 'van' ? 1.08 : 0.96,
+        halfLength:
+          kind === 'tourist_bus'
+            ? 5.75
+            : kind === 'city_bus'
+              ? 5.4
+              : isTruck
+                ? 4.05
+                : kind === 'ambulance'
+                  ? 3.05
+                  : kind === 'van'
+                    ? 2.75
+                    : kind === 'minibus'
+                      ? 2.65
+                      : kind === 'pickup'
+                        ? 2.45
+                        : 2.25,
         hitCooldown: 0,
       });
     }
@@ -3749,9 +3871,9 @@ export class TaxiGameEngine {
     if (!this.routeGeo || !this.taxiRig || !this.activeTrip || !this.activeVehicle) return;
 
     this.worldTime += dt;
-    if (this.ledActive) {
+    if (this.ledActive && Math.abs(this.s - this.ledWorldS) < 240) {
       this.ledAnimTimer += dt;
-      if (this.ledAnimTimer >= 0.05) {
+      if (this.ledAnimTimer >= 0.1) {
         this.ledAnimTimer = 0;
         this.renderAnimatedLedFrame(this.worldTime);
       }
@@ -3866,8 +3988,9 @@ export class TaxiGameEngine {
       }
     }
 
-    // Animate swirling mountain road dust motes & low drifting limestone haze ribbons
+    // Animate swirling mountain road dust motes, volumetric sunbeams & golden drifting particles
     this.updateMountainDust(dt, carPos.x, carPos.y, carPos.z);
+    this.updateSunAtmosphere(dt, carPos.x, carPos.y, carPos.z);
 
     if (this.phase === 'title') {
       this.titleOrbitAngle += dt * 0.18;
@@ -4610,10 +4733,10 @@ export class TaxiGameEngine {
       for (let i = 0; i < this.routeGeo.pickupStops.length; i++) {
         const ps = this.routeGeo.pickupStops[i];
         if (ps.picked) continue;
-        if (Math.abs(this.s - ps.s) < 18 && freeSeats > 0) {
+        if (Math.abs(this.s - ps.s) < 44 && freeSeats > 0) {
           this.nearPickupStop = true;
           this.pickupWaitingCount = Math.min(freeSeats, ps.waitingCount);
-          if (Math.abs(this.s - ps.s) < 13 && curSpeedKmh < 24 && this.lateral > 0.7) {
+          if (Math.abs(this.s - ps.s) < 16 && curSpeedKmh < 34 && this.lateral > -0.25) {
             this.startRoadsideBoarding(i, freeSeats);
             this.positionTaxiOnRoad();
             this.updateCamera(dt);
@@ -5252,6 +5375,171 @@ export class TaxiGameEngine {
     }
   }
 
+  private buildVolumetricSunRays(): void {
+    const shaftConfigs = [
+      { ox: -14, oy: 19, oz: -22, w: 15, h: 46, yaw: 0.35 },
+      { ox: 12, oy: 21, oz: -34, w: 18, h: 52, yaw: -0.25 },
+      { ox: -4, oy: 22, oz: -52, w: 22, h: 56, yaw: 0.12 },
+      { ox: 20, oy: 17, oz: -14, w: 12, h: 40, yaw: -0.42 },
+    ];
+    for (const cfg of shaftConfigs) {
+      const geo = new THREE.PlaneGeometry(cfg.w, cfg.h);
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.textures.sunRayTex,
+        color: 0xffe6b0,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(cfg.ox, cfg.oy, cfg.oz);
+      mesh.rotation.y = cfg.yaw;
+      mesh.renderOrder = 5;
+      mesh.frustumCulled = false;
+      this.sunRayGroup.add(mesh);
+      this.sunRayMats.push(mat);
+    }
+    this.sunRayGroup.visible = false;
+  }
+
+  private buildSunMoteSystem(): void {
+    const moteCount = 150;
+    const positions = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      positions[i * 3] = (Math.random() - 0.5) * 44;
+      positions[i * 3 + 1] = 0.6 + Math.random() * 11;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * 52;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    this.sunMotesMat = new THREE.PointsMaterial({
+      map: this.dustMoteTex,
+      color: 0xfff0c4,
+      size: 0.48,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.sunMotesPoints = new THREE.Points(geo, this.sunMotesMat);
+    this.sunMotesPoints.frustumCulled = false;
+    this.scene.add(this.sunMotesPoints);
+  }
+
+  private updateSunAtmosphere(dt: number, cx: number, cy: number, cz: number): void {
+    const tod = this.currentTimeOfDay;
+    const p = TIME_PALETTES[tod];
+    const clearWeight = this.currentWeather === 'clear' ? 1.0 : this.currentWeather === 'fog' ? 0.35 : 0.0;
+    const tunnelWeight = this.inTunnel ? 0.0 : 1.0;
+    const todRayBase = tod === 'sunset' ? 0.24 : tod === 'morning' ? 0.19 : tod === 'midday' ? 0.1 : 0.0;
+    const targetRayOp = todRayBase * clearWeight * tunnelWeight;
+
+    let anyRayVisible = false;
+    for (let i = 0; i < this.sunRayMats.length; i++) {
+      const m = this.sunRayMats[i];
+      const shimmer = 0.78 + 0.22 * Math.sin(this.worldTime * 0.45 + i * 1.9);
+      m.opacity = THREE.MathUtils.damp(m.opacity, targetRayOp * shimmer, 2.2, dt);
+      if (m.opacity > 0.008) anyRayVisible = true;
+    }
+    this.sunRayGroup.visible = anyRayVisible;
+    if (anyRayVisible) {
+      this.sunRayGroup.position.set(cx, cy, cz);
+      // Tilt light shafts diagonally away from the sun vector
+      const sx = p.sunPos[0];
+      const sy = Math.max(18, p.sunPos[1]);
+      const tiltZ = THREE.MathUtils.clamp(-sx / sy, -0.78, 0.78);
+      this.sunRayGroup.rotation.set(0.18, 0, tiltZ * 0.65);
+    }
+
+    if (this.sunMotesPoints && this.sunMotesMat) {
+      const todMoteBase = tod === 'sunset' ? 0.56 : tod === 'morning' ? 0.48 : tod === 'midday' ? 0.26 : 0.0;
+      const targetMote = todMoteBase * clearWeight * tunnelWeight;
+      this.sunMotesMat.opacity = THREE.MathUtils.damp(this.sunMotesMat.opacity, targetMote, 2.4, dt);
+      this.sunMotesPoints.visible = this.sunMotesMat.opacity > 0.012;
+      if (this.sunMotesPoints.visible) {
+        const attr = this.sunMotesPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const arr = attr.array as Float32Array;
+        const driftX = 0.85;
+        const driftZ = -this.speed * 0.12;
+        for (let i = 0; i < arr.length; i += 3) {
+          arr[i] += (driftX + Math.sin(this.worldTime * 0.7 + i) * 0.4) * dt;
+          arr[i + 1] += Math.cos(this.worldTime * 0.85 + i * 0.6) * 0.28 * dt;
+          arr[i + 2] += driftZ * dt;
+          if (arr[i] > 22) arr[i] = -22;
+          if (arr[i] < -22) arr[i] = 22;
+          if (arr[i + 2] > 26) arr[i + 2] = -26;
+          if (arr[i + 2] < -26) arr[i + 2] = 26;
+          if (arr[i + 1] < 0.5) arr[i + 1] = 10.5;
+          if (arr[i + 1] > 11.5) arr[i + 1] = 0.9;
+        }
+        attr.needsUpdate = true;
+        this.sunMotesPoints.position.set(cx, cy, cz);
+      }
+    }
+  }
+
+  /**
+   * One-shot scene optimizer run right after building static trip geometry:
+   * - Disables shadow casting on tiny sub-parts (< 1.65m) to dramatically reduce shadow-pass lag.
+   * - Freezes matrixAutoUpdate on static meshes while skipping animated rigs.
+   * - Boosts reflection intensity on smooth glass / shiny architectural finishes.
+   */
+  private optimizeWorldPerformance(): void {
+    const dynamicRoots = new Set<THREE.Object3D>();
+    for (const c of this.checkpointRigs) dynamicRoots.add(c.group);
+    for (const p of this.pickupRigs) dynamicRoots.add(p.group);
+    for (const tl of this.trafficLightRigs) dynamicRoots.add(tl.group);
+    for (const op of this.originPassengers) dynamicRoots.add(op.rig.root);
+    for (const cp of this.cityPedestrians) dynamicRoots.add(cp.rig.root);
+    for (const rt of this.roadTokens) dynamicRoots.add(rt.mesh);
+
+    const visit = (obj: THREE.Object3D, insideDynamic: boolean) => {
+      const isDyn = insideDynamic || dynamicRoots.has(obj);
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        const isInstanced = (mesh as THREE.InstancedMesh).isInstancedMesh;
+        if (!isInstanced && mesh.castShadow && mesh.geometry) {
+          if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+          const bb = mesh.geometry.boundingBox;
+          if (bb) {
+            const sx = (bb.max.x - bb.min.x) * Math.abs(mesh.scale.x);
+            const sy = (bb.max.y - bb.min.y) * Math.abs(mesh.scale.y);
+            const sz = (bb.max.z - bb.min.z) * Math.abs(mesh.scale.z);
+            if (Math.max(sx, sy, sz) < 1.65) {
+              mesh.castShadow = false;
+            }
+          }
+        }
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if (m && (m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+            const sm = m as THREE.MeshStandardMaterial;
+            if (sm.roughness <= 0.22 && sm.envMapIntensity < 1.8 && sm.emissiveIntensity < 0.6) {
+              sm.envMapIntensity = 1.9;
+            }
+          }
+        }
+      }
+      if (!isDyn) {
+        obj.updateMatrix();
+        obj.matrixAutoUpdate = false;
+      }
+      const children = obj.children;
+      for (let i = 0; i < children.length; i++) {
+        visit(children[i], isDyn);
+      }
+    };
+
+    const top = this.worldGroup.children;
+    for (let i = 0; i < top.length; i++) {
+      visit(top[i], false);
+    }
+  }
+
   private updateMountainDust(dt: number, cx: number, cy: number, cz: number): void {
     const theme = this.routeGeo?.route.theme ?? 'mountains';
     const isDry = this.currentWeather !== 'rain';
@@ -5664,6 +5952,13 @@ export class TaxiGameEngine {
       for (let j = 0; j < rig.passengerRigs.length; j++) {
         updatePassengerPose(rig.passengerRigs[j], 'idle_wave', this.worldTime * 3.5 + i * 1.1 + j * 1.3);
       }
+      if (rig.beacon) {
+        rig.beacon.visible = true;
+        rig.beacon.position.y = 5.2 + Math.sin(this.worldTime * 3.0 + i) * 0.45;
+        rig.beacon.rotation.y += dt * 1.8;
+      }
+      const gMat = rig.glowPad.material as THREE.MeshBasicMaterial;
+      gMat.opacity = 0.34 + Math.sin(this.worldTime * 3.2 + i) * 0.14;
     }
     // Gently stroll city sidewalk pedestrians back & forth for vibrant street life!
     for (let i = 0; i < this.cityPedestrians.length; i++) {
@@ -5707,6 +6002,7 @@ export class TaxiGameEngine {
     this.transferSourceStopIdx = stopIdx;
     this.transferRoadsideBonus = toLoad * ps.bonusPerPax;
     rig.glowPad.visible = false;
+    if (rig.beacon) rig.beacon.visible = false;
 
     const actors: TransferActor[] = [];
     for (let i = 0; i < toLoad; i++) {
@@ -5776,7 +6072,7 @@ export class TaxiGameEngine {
       const startDoor = this.getCarDoorPoint(doorZ, this.taxiRig.halfWidth - 0.12);
       const targetS = this.routeGeo.dropoffS - ((exitCount - 1) * 0.72) + i * 1.44;
       const tSamp = this.routeGeo.sampleAt(targetS, _sample);
-      const targetOff = 12.85;
+      const targetOff = 14.15;
       const tx = tSamp.x + tSamp.rightX * targetOff;
       const tz = tSamp.z + tSamp.rightZ * targetOff;
       const ty = Math.max(dropSamp.y, tSamp.y) + 0.36;
@@ -6189,6 +6485,24 @@ export class TaxiGameEngine {
     if (!this.contextLost) {
       this.stepSimulation(dt);
       this.renderer.render(this.scene, this.camera);
+
+      // Adaptive DPR governor: gracefully lower resolution on slower GPUs to stay silky smooth
+      if (!this.isSoftwareGl && this.phase === 'playing') {
+        this.perfAdjustCooldown = Math.max(0, this.perfAdjustCooldown - dt);
+        this.perfFrameAccum += dt;
+        this.perfFrameCount++;
+        if (this.perfFrameCount >= 45 && this.perfAdjustCooldown <= 0) {
+          const avgDt = this.perfFrameAccum / this.perfFrameCount;
+          this.perfFrameAccum = 0;
+          this.perfFrameCount = 0;
+          if (avgDt > 0.028 && this.currentDpr > 0.85) {
+            this.currentDpr = Math.max(0.85, Math.round((this.currentDpr - 0.15) * 100) / 100);
+            this.renderer.setPixelRatio(this.currentDpr);
+            this.handleResize();
+            this.perfAdjustCooldown = 3.5;
+          }
+        }
+      }
     }
 
     if (this.isSoftwareGl) {
@@ -6223,6 +6537,22 @@ export class TaxiGameEngine {
       isElectric: this.activeVehicle?.isElectric ?? false,
       throttleOn: Boolean(this.keys.throttle || this.touchInput.throttle || this.turboActive),
     };
+  }
+
+  public setMobilePerfProfile(isMobile: boolean): void {
+    if (this.isSoftwareGl) return;
+    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
+    const mem = typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory || 4 : 4;
+    const weak = isMobile && (cores <= 4 || mem <= 4);
+    this.maxDpr = weak ? 1.0 : isMobile ? Math.min(window.devicePixelRatio || 1, 1.25) : Math.min(window.devicePixelRatio || 1, 1.5);
+    this.currentDpr = Math.min(this.currentDpr, this.maxDpr);
+    if (!isMobile && this.currentDpr < this.maxDpr) {
+      this.currentDpr = this.maxDpr;
+    }
+    this.renderer.setPixelRatio(this.currentDpr);
+    this.camera.far = isMobile ? 460 : 580;
+    this.camera.updateProjectionMatrix();
+    this.handleResize();
   }
 
   public applyCustomization(plateText: string, plateStyle: LicensePlateStyle, charmId: WindshieldCharmId): void {
@@ -6274,6 +6604,16 @@ export class TaxiGameEngine {
     (this.rainFarLines?.material as THREE.Material | undefined)?.dispose();
     this.mountainDustPoints?.geometry.dispose();
     this.mountainDustMat?.dispose();
+    this.sunMotesPoints?.geometry.dispose();
+    this.sunMotesMat?.dispose();
+    this.sunRayGroup.children.forEach((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        (child as THREE.Mesh).geometry.dispose();
+      }
+    });
+    this.sunRayMats.forEach((m) => m.dispose());
+    this.hdriEnvCache.forEach((rt) => rt.dispose());
+    this.hdriEnvCache.clear();
     this.softPuffTex?.dispose();
     this.dustMoteTex?.dispose();
     this.textures.dispose();

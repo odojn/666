@@ -13,6 +13,7 @@ interface DigitalGaugeClusterProps {
   fallbackHealthPct: number;
   fallbackPatiencePct: number;
   isElectric: boolean;
+  compact?: boolean;
 }
 
 const SPEED_MAX = 220;
@@ -88,6 +89,7 @@ export const DigitalGaugeCluster: React.FC<DigitalGaugeClusterProps> = ({
   fallbackHealthPct,
   fallbackPatiencePct,
   isElectric,
+  compact = false,
 }) => {
   // Direct DOM refs updated at 60fps inside requestAnimationFrame — zero React re-render lag!
   const speedArcRef = useRef<SVGPathElement | null>(null);
@@ -303,6 +305,79 @@ export const DigitalGaugeCluster: React.FC<DigitalGaugeClusterProps> = ({
     rafId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(rafId);
   }, []);
+
+  if (compact) {
+    return (
+      <div className="flex items-center gap-2 min-w-0" dir="ltr">
+        {/* Compact circular speed limit */}
+        <div
+          ref={limitRingRef}
+          className="w-7 h-7 rounded-full bg-white border-[2.5px] border-red-500 flex items-center justify-center shrink-0"
+        >
+          <span ref={limitTextRef} className="font-display text-[10px] font-black text-[#111827] leading-none tabular-nums">
+            {fallbackSpeedLimit}
+          </span>
+        </div>
+
+        {/* Crisp digital speed readout */}
+        <div className="flex items-baseline gap-0.5 bg-[#090c11] border border-white/12 rounded-lg px-2 py-1 shrink-0">
+          <span ref={speedTextRef} className="font-display text-xl font-black text-white leading-none tabular-nums min-w-[34px] text-center">
+            {Math.round(fallbackSpeedKmh)}
+          </span>
+          <span className="text-[9px] text-[#94a3b8] font-bold">كم</span>
+        </div>
+
+        {/* Compact gear badge */}
+        <div
+          ref={gearBoxRef}
+          className="w-7 h-7 rounded-lg bg-[#090c11] border border-white/16 flex items-center justify-center shrink-0"
+        >
+          <span ref={gearTextRef} className="font-display text-sm font-black text-amber-400 leading-none">
+            {fallbackGear}
+          </span>
+        </div>
+
+        {/* Thin RPM + Turbo + Fuel/Health mini bars */}
+        <div className="flex flex-col gap-1 min-w-[82px]">
+          <div className="flex items-center gap-[1.5px] h-1.5">
+            {Array.from({ length: RPM_SEGMENTS }, (_, i) => (
+              <div
+                key={i}
+                ref={(el) => {
+                  rpmSegRefs.current[i] = el;
+                }}
+                className="flex-1 h-full rounded-[1px] bg-white/12"
+              />
+            ))}
+          </div>
+          <div className="flex items-center gap-1.5 text-[9px] font-bold leading-none tabular-nums">
+            <div className="flex items-center gap-1 flex-1">
+              <div className="flex-1 h-1.5 bg-white/12 rounded-full overflow-hidden">
+                <div
+                  ref={fuelBarRef}
+                  className="h-full bg-emerald-500 transition-[width] duration-100"
+                  style={{ width: `${fallbackFuelPct}%` }}
+                />
+              </div>
+              <span ref={fuelTextRef} className="text-emerald-300">{fallbackFuelPct}%</span>
+            </div>
+            <div className="flex items-center gap-1 flex-1">
+              <div className="flex-1 h-1.5 bg-white/12 rounded-full overflow-hidden">
+                <div
+                  ref={healthBarRef}
+                  className="h-full bg-amber-400 transition-[width] duration-100"
+                  style={{ width: `${fallbackHealthPct}%` }}
+                />
+              </div>
+              <span ref={healthTextRef} className="text-amber-200">{fallbackHealthPct}%</span>
+            </div>
+            <span ref={turboPctTextRef} className="hidden">{Math.round(fallbackTurboPct)}%</span>
+            <span ref={turboBarTextRef} className="hidden">0.0</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex items-center gap-2.5 sm:gap-3.5" dir="ltr">

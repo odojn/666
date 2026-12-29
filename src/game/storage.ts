@@ -1,4 +1,5 @@
 import {
+  DeviceMode,
   LicensePlateStyle,
   PLATE_STYLE_OPTIONS,
   RADIO_STATIONS,
@@ -44,9 +45,21 @@ export const DEFAULT_SAVE: SaveState = {
   timeOfDay: 'morning',
   weather: 'clear',
   licensePlateText: '6-1234-P',
-  licensePlateStyle: 'pal_green',
+  licensePlateStyle: 'pal_taxi',
   windshieldCharm: 'olive_tasbih',
+  deviceMode: 'desktop',
 };
+
+function detectDefaultDeviceMode(): DeviceMode {
+  try {
+    if (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 768) {
+      return 'mobile';
+    }
+  } catch {
+    // ignore
+  }
+  return 'desktop';
+}
 
 export function loadSave(): SaveState {
   try {
@@ -59,6 +72,7 @@ export function loadSave(): SaveState {
         ownedVehicles: [...DEFAULT_SAVE.ownedVehicles],
         vehicleTransmissions: { ...DEFAULT_SAVE.vehicleTransmissions },
         vehicleLoans: [],
+        deviceMode: detectDefaultDeviceMode(),
       };
     }
     const parsed = JSON.parse(raw) as Partial<SaveState>;
@@ -122,6 +136,10 @@ export function loadSave(): SaveState {
       windshieldCharm: WINDSHIELD_CHARMS.some((c) => c.id === parsed.windshieldCharm)
         ? (parsed.windshieldCharm as WindshieldCharmId)
         : DEFAULT_SAVE.windshieldCharm,
+      deviceMode:
+        parsed.deviceMode === 'mobile' || parsed.deviceMode === 'desktop'
+          ? parsed.deviceMode
+          : detectDefaultDeviceMode(),
     };
   } catch {
     return {

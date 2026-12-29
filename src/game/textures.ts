@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LicensePlateStyle } from './types';
+import { LicensePlateStyle, TimeOfDay } from './types';
 
 function createCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
@@ -29,6 +29,8 @@ function finalizeTexture(
 export interface TexturePack {
   asphalt: THREE.CanvasTexture;
   asphaltBump: THREE.CanvasTexture;
+  asphaltRoughness: THREE.CanvasTexture;
+  sunRayTex: THREE.CanvasTexture;
   dirt: THREE.CanvasTexture;
   terrain: THREE.CanvasTexture;
   limestone: THREE.CanvasTexture;
@@ -60,6 +62,7 @@ export interface TexturePack {
   makeCustomSign: (title: string, sub: string, bg: string, accent: string, textColor?: string) => THREE.CanvasTexture;
   makeBillboard: (index: number, city?: 'qalqilya' | 'nablus' | 'general') => THREE.CanvasTexture;
   makeLicensePlate: (digits: string, styleOrElectric?: boolean | LicensePlateStyle) => THREE.CanvasTexture;
+  makeHdriSkyTexture: (timeOfDay: TimeOfDay) => THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -99,22 +102,53 @@ export function createTexturePack(maxAnisotropy: number): TexturePack {
     return t;
   };
 
-  // 1. Weathered mountain highway asphalt
+  // 1. Coarse rough weathered Palestinian highway asphalt (Albedo + 512x512 Bump + PBR Roughness Map!)
   const [ac, actx] = createCanvas(512, 512);
-  actx.fillStyle = '#303339';
+  actx.fillStyle = '#2e3137';
   actx.fillRect(0, 0, 512, 512);
 
-  actx.fillStyle = 'rgba(18, 20, 24, 0.34)';
-  actx.fillRect(88, 0, 112, 512);
-  actx.fillRect(312, 0, 112, 512);
+  // Subtle dusty limestone shoulder tint along outer edges
+  const leftEdgeDust = actx.createLinearGradient(0, 0, 46, 0);
+  leftEdgeDust.addColorStop(0, 'rgba(164, 146, 112, 0.34)');
+  leftEdgeDust.addColorStop(1, 'rgba(164, 146, 112, 0)');
+  actx.fillStyle = leftEdgeDust;
+  actx.fillRect(0, 0, 46, 512);
+  const rightEdgeDust = actx.createLinearGradient(466, 0, 512, 0);
+  rightEdgeDust.addColorStop(0, 'rgba(164, 146, 112, 0)');
+  rightEdgeDust.addColorStop(1, 'rgba(164, 146, 112, 0.34)');
+  actx.fillStyle = rightEdgeDust;
+  actx.fillRect(466, 0, 46, 512);
 
-  for (let i = 0; i < 12000; i++) {
+  // Worn darker asphalt tire-track bands
+  actx.fillStyle = 'rgba(14, 16, 20, 0.36)';
+  actx.fillRect(86, 0, 116, 512);
+  actx.fillRect(310, 0, 116, 512);
+
+  // Coarse crushed-stone aggregate & micro-pebble grain
+  for (let i = 0; i < 24000; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 512;
-    const s = 1 + Math.random() * 1.8;
-    const v = 35 + Math.floor(Math.random() * 44);
+    const s = 1 + Math.random() * 2.2;
+    const bright = Math.random() > 0.72;
+    const v = bright ? 66 + Math.floor(Math.random() * 34) : 26 + Math.floor(Math.random() * 32);
     actx.fillStyle = `rgb(${v},${v + 1},${v + 2})`;
     actx.fillRect(x, y, s, s);
+  }
+
+  // Subtle realistic sealed asphalt tar cracks & patch variation
+  actx.strokeStyle = 'rgba(12, 13, 16, 0.52)';
+  actx.lineWidth = 1.4;
+  for (let c = 0; c < 6; c++) {
+    let cx = 50 + Math.random() * 412;
+    let cy = Math.random() * 512;
+    actx.beginPath();
+    actx.moveTo(cx, cy);
+    for (let k = 0; k < 5; k++) {
+      cx += (Math.random() - 0.5) * 32;
+      cy += 18 + Math.random() * 28;
+      actx.lineTo(cx, cy);
+    }
+    actx.stroke();
   }
 
   // Crisp edge lines separating asphalt from curb
@@ -130,15 +164,58 @@ export function createTexturePack(maxAnisotropy: number): TexturePack {
 
   const asphalt = track(finalizeTexture(ac, maxAnisotropy, 1, 1, true));
 
-  const [abc, abctx] = createCanvas(256, 256);
-  abctx.fillStyle = '#808080';
-  abctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 6500; i++) {
-    const v = 88 + Math.floor(Math.random() * 82);
+  // High-contrast 512x512 granular aggregate bump map (makes sunlight catch rough asphalt relief!)
+  const [abc, abctx] = createCanvas(512, 512);
+  abctx.fillStyle = '#7e7e7e';
+  abctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 30000; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const sz = 1 + Math.random() * 2.4;
+    const v = Math.random() > 0.5 ? 168 + Math.floor(Math.random() * 82) : 22 + Math.floor(Math.random() * 72);
     abctx.fillStyle = `rgb(${v},${v},${v})`;
-    abctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+    abctx.fillRect(x, y, sz, sz);
   }
+  abctx.fillStyle = 'rgba(60, 60, 60, 0.25)';
+  abctx.fillRect(92, 0, 102, 512);
+  abctx.fillRect(318, 0, 102, 512);
   const asphaltBump = track(finalizeTexture(abc, maxAnisotropy, 1, 1, false));
+
+  // Linear PBR roughness map: coarse matte stone aggregate (0.95) vs slightly burnished tire paths (0.58)
+  const [arc, arctx] = createCanvas(512, 512);
+  arctx.fillStyle = 'rgb(238,238,238)'; // ~0.93 rough dry asphalt
+  arctx.fillRect(0, 0, 512, 512);
+  arctx.fillStyle = 'rgb(154,154,154)'; // ~0.60 slightly polished rubber wear tracks
+  arctx.fillRect(92, 0, 104, 512);
+  arctx.fillRect(316, 0, 104, 512);
+  for (let i = 0; i < 20000; i++) {
+    const v = Math.random() > 0.7 ? 170 + Math.floor(Math.random() * 45) : 215 + Math.floor(Math.random() * 40);
+    arctx.fillStyle = `rgb(${v},${v},${v})`;
+    arctx.fillRect(Math.random() * 512, Math.random() * 512, 2.2, 2.2);
+  }
+  const asphaltRoughness = track(finalizeTexture(arc, maxAnisotropy, 1, 1, false));
+
+  // Soft feathered volumetric sun-ray light shaft texture
+  const [src, srctx] = createCanvas(256, 512);
+  const srGrad = srctx.createLinearGradient(0, 0, 0, 512);
+  srGrad.addColorStop(0, 'rgba(255,244,210,0.42)');
+  srGrad.addColorStop(0.35, 'rgba(255,232,175,0.20)');
+  srGrad.addColorStop(0.85, 'rgba(255,220,145,0.04)');
+  srGrad.addColorStop(1, 'rgba(255,220,145,0)');
+  srctx.fillStyle = srGrad;
+  srctx.fillRect(0, 0, 256, 512);
+  srctx.globalCompositeOperation = 'destination-in';
+  const sideMask = srctx.createLinearGradient(0, 0, 256, 0);
+  sideMask.addColorStop(0, 'rgba(255,255,255,0)');
+  sideMask.addColorStop(0.28, 'rgba(255,255,255,0.85)');
+  sideMask.addColorStop(0.5, 'rgba(255,255,255,1)');
+  sideMask.addColorStop(0.72, 'rgba(255,255,255,0.85)');
+  sideMask.addColorStop(1, 'rgba(255,255,255,0)');
+  srctx.fillStyle = sideMask;
+  srctx.fillRect(0, 0, 256, 512);
+  const sunRayTex = track(finalizeTexture(src, maxAnisotropy, 1, 1, true));
+  sunRayTex.wrapS = THREE.ClampToEdgeWrapping;
+  sunRayTex.wrapT = THREE.ClampToEdgeWrapping;
 
   // 2. Dirt detour texture
   const [dc, dctx] = createCanvas(256, 256);
@@ -565,16 +642,16 @@ export function createTexturePack(maxAnisotropy: number): TexturePack {
       { bg: string; strip: string; border: string; badge: string; badgeColor: string; text: string }
     > = {
       pal_green: {
-        bg: '#f4f4f1',
-        strip: '#15803d',
-        border: '#166534',
+        bg: '#15803d',
+        strip: '#14532d',
+        border: '#dcfce7',
         badge: 'P',
         badgeColor: '#ffffff',
-        text: '#14532d',
+        text: '#ffffff',
       },
       pal_taxi: {
         bg: '#15803d',
-        strip: '#0a0a0a',
+        strip: '#14532d',
         border: '#dcfce7',
         badge: 'P',
         badgeColor: '#ffffff',
@@ -1072,9 +1149,125 @@ export function createTexturePack(maxAnisotropy: number): TexturePack {
     return track(finalizeTexture(c, maxAnisotropy, 1, 1, true));
   };
 
+  // Procedural Equirectangular HDRI Sky Domes for realistic Morning / Midday / Sunset / Night reflections!
+  const hdriCache = new Map<TimeOfDay, THREE.CanvasTexture>();
+  const makeHdriSkyTexture = (timeOfDay: TimeOfDay): THREE.CanvasTexture => {
+    const cached = hdriCache.get(timeOfDay);
+    if (cached) return cached;
+
+    const w = 1024;
+    const h = 512;
+    const [hc, hctx] = createCanvas(w, h);
+    const skyG = hctx.createLinearGradient(0, 0, 0, h);
+
+    if (timeOfDay === 'morning') {
+      // Crisp golden Mediterranean morning HDRI sky
+      skyG.addColorStop(0.0, '#1e5b9c');
+      skyG.addColorStop(0.24, '#4e93cf');
+      skyG.addColorStop(0.42, '#a7d2ec');
+      skyG.addColorStop(0.50, '#f8dfc2');
+      skyG.addColorStop(0.55, '#c9b493');
+      skyG.addColorStop(0.75, '#7e7054');
+      skyG.addColorStop(1.0, '#463e30');
+    } else if (timeOfDay === 'sunset') {
+      // Dramatic warm golden afternoon / sunset HDRI sky ("عصر")
+      skyG.addColorStop(0.0, '#1e2f5c');
+      skyG.addColorStop(0.22, '#4c4679');
+      skyG.addColorStop(0.38, '#b96959');
+      skyG.addColorStop(0.48, '#f59c4d');
+      skyG.addColorStop(0.53, '#ffd285');
+      skyG.addColorStop(0.60, '#7c533e');
+      skyG.addColorStop(0.80, '#3f3028');
+      skyG.addColorStop(1.0, '#211a16');
+    } else if (timeOfDay === 'midday') {
+      skyG.addColorStop(0.0, '#1b64ab');
+      skyG.addColorStop(0.28, '#55a0dc');
+      skyG.addColorStop(0.46, '#c2e0f5');
+      skyG.addColorStop(0.51, '#e8eef0');
+      skyG.addColorStop(0.60, '#9d9074');
+      skyG.addColorStop(1.0, '#504738');
+    } else {
+      skyG.addColorStop(0.0, '#040812');
+      skyG.addColorStop(0.32, '#0c162b');
+      skyG.addColorStop(0.48, '#1a2742');
+      skyG.addColorStop(0.55, '#171d26');
+      skyG.addColorStop(1.0, '#090b10');
+    }
+    hctx.fillStyle = skyG;
+    hctx.fillRect(0, 0, w, h);
+
+    // Radiant atmospheric sun / moon disc + Mie scattering aureole halo
+    const sunX = timeOfDay === 'sunset' ? w * 0.24 : timeOfDay === 'morning' ? w * 0.72 : w * 0.56;
+    const sunY = timeOfDay === 'sunset' ? h * 0.44 : timeOfDay === 'morning' ? h * 0.34 : timeOfDay === 'midday' ? h * 0.22 : h * 0.26;
+    const sunColor =
+      timeOfDay === 'sunset'
+        ? 'rgba(255, 200, 120, 1)'
+        : timeOfDay === 'morning'
+          ? 'rgba(255, 248, 224, 1)'
+          : timeOfDay === 'midday'
+            ? 'rgba(255, 255, 246, 1)'
+            : 'rgba(210, 228, 255, 0.85)';
+    const haloRadius = timeOfDay === 'sunset' ? 195 : timeOfDay === 'morning' ? 155 : 115;
+    const halo = hctx.createRadialGradient(sunX, sunY, 6, sunX, sunY, haloRadius);
+    halo.addColorStop(0.0, sunColor);
+    halo.addColorStop(0.14, timeOfDay === 'sunset' ? 'rgba(255, 175, 85, 0.72)' : 'rgba(255, 244, 210, 0.58)');
+    halo.addColorStop(0.45, timeOfDay === 'sunset' ? 'rgba(235, 118, 60, 0.24)' : 'rgba(255, 232, 185, 0.16)');
+    halo.addColorStop(1.0, 'rgba(255, 200, 120, 0)');
+    hctx.fillStyle = halo;
+    hctx.beginPath();
+    hctx.arc(sunX, sunY, haloRadius, 0, Math.PI * 2);
+    hctx.fill();
+
+    // Soft sunlit clouds for rich horizon reflection cues
+    if (timeOfDay !== 'night') {
+      const cloudTint =
+        timeOfDay === 'sunset'
+          ? 'rgba(255, 196, 148, 0.34)'
+          : timeOfDay === 'morning'
+            ? 'rgba(255, 248, 238, 0.38)'
+            : 'rgba(255, 255, 255, 0.42)';
+      for (let i = 0; i < 24; i++) {
+        const cx = ((i * 113 + (timeOfDay === 'sunset' ? 60 : 10)) % w);
+        const cy = h * (0.14 + ((i * 37) % 100) / 100 * 0.28);
+        const rx = 55 + ((i * 29) % 70);
+        const ry = 12 + ((i * 17) % 18);
+        const cg = hctx.createRadialGradient(cx, cy, 4, cx, cy, rx);
+        cg.addColorStop(0, cloudTint);
+        cg.addColorStop(1, 'rgba(255,255,255,0)');
+        hctx.save();
+        hctx.translate(cx, cy);
+        hctx.scale(1, ry / rx);
+        hctx.fillStyle = cg;
+        hctx.beginPath();
+        hctx.arc(0, 0, rx, 0, Math.PI * 2);
+        hctx.fill();
+        hctx.restore();
+      }
+    } else {
+      // Crisp subtle night starfield
+      for (let i = 0; i < 260; i++) {
+        const sx = Math.random() * w;
+        const sy = Math.random() * h * 0.46;
+        const br = 0.35 + Math.random() * 0.65;
+        hctx.fillStyle = `rgba(235, 244, 255, ${br})`;
+        hctx.fillRect(sx, sy, Math.random() > 0.85 ? 2 : 1, Math.random() > 0.85 ? 2 : 1);
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(hc);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.mapping = THREE.EquirectangularReflectionMapping;
+    tex.needsUpdate = true;
+    track(tex);
+    hdriCache.set(timeOfDay, tex);
+    return tex;
+  };
+
   return {
     asphalt,
     asphaltBump,
+    asphaltRoughness,
+    sunRayTex,
     dirt,
     terrain,
     limestone,
@@ -1106,6 +1299,7 @@ export function createTexturePack(maxAnisotropy: number): TexturePack {
     makeCustomSign,
     makeBillboard,
     makeLicensePlate,
+    makeHdriSkyTexture,
     dispose: () => {
       created.forEach((t) => t.dispose());
     },

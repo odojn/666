@@ -139,13 +139,22 @@ export class RouteGeometry {
     for (let i = 0; i <= count; i++) {
       const s = i * this.step;
       const endFade = Math.min(1, s / 110) * Math.min(1, Math.max(0, (this.length - s) / 140));
-      // More authentic sweeping West Bank mountain curves & hairpins
-      const heading =
-        endFade *
-        route.curveFactor *
-        (Math.sin(s * 0.0052 + p1) * 0.48 +
-          Math.sin(s * 0.0118 + p2) * 0.24 +
-          Math.cos(s * 0.0031 + p3) * 0.28);
+      const isQalqilyaNablus =
+        (route.from === 'qalqilya' && route.to === 'nablus') ||
+        (route.from === 'nablus' && route.to === 'qalqilya');
+      // Realistic sweeping bends on mountain highways; Qalqilya ↔ Nablus stays mostly straight with gentle small curves
+      const curveMult = isQalqilyaNablus ? 0.34 : 1.28;
+      const heading = isQalqilyaNablus
+        ? endFade *
+          route.curveFactor *
+          curveMult *
+          (Math.sin(s * 0.0046 + p1) * 0.55 + Math.sin(s * 0.0105 + p2) * 0.25)
+        : endFade *
+          route.curveFactor *
+          curveMult *
+          (Math.sin(s * 0.0056 + p1) * 0.5 +
+            Math.sin(s * 0.0124 + p2) * 0.28 +
+            Math.cos(s * 0.0033 + p3) * 0.24);
 
       const y =
         endFade *

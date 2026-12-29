@@ -8,10 +8,12 @@ import {
   Lightbulb,
   Map as MapIcon,
   Megaphone,
+  Monitor,
   Pause,
   Phone,
   Play,
   RotateCcw,
+  Smartphone,
   Star,
   Volume2,
   VolumeX,
@@ -24,6 +26,7 @@ import { FullRouteMapOverlay, LiveMinimap } from './components/LiveMinimap';
 import { ManualShifter } from './components/ManualShifter';
 import { PhoneModal } from './components/PhoneModal';
 import { RadioWidget } from './components/RadioWidget';
+import { SpeedMotionBlurOverlay } from './components/SpeedMotionBlurOverlay';
 import { WindshieldWeatherOverlay } from './components/WindshieldWeatherOverlay';
 import { TaxiGameEngine } from './game/engine';
 import { loadSave, persistSave, resetSave } from './game/storage';
@@ -32,6 +35,7 @@ import {
   calcInstallmentPlan,
   CITIES,
   CityId,
+  DeviceMode,
   generateMissionBonus,
   generateRideRequests,
   getRouteBetween,
@@ -429,12 +433,53 @@ export default function App() {
     if (hud.phase === 'paused') engineRef.current?.setPaused(false);
   };
 
+  const isMobileMode = save.deviceMode === 'mobile';
+
+  const setDeviceMode = useCallback(
+    (mode: DeviceMode) => {
+      engineRef.current?.setMobilePerfProfile(mode === 'mobile');
+      updateSave((prev) => ({
+        ...prev,
+        deviceMode: mode,
+        touchControls: mode === 'mobile' ? 'on' : 'off',
+      }));
+    },
+    [updateSave],
+  );
+
+  const makeTouchHandlers = (
+    patchKey: 'left' | 'right' | 'brake' | 'throttle' | 'turbo' | 'horn',
+  ) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if unsupported
+      }
+      engineRef.current?.setTouchInput({ [patchKey]: true });
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      engineRef.current?.setTouchInput({ [patchKey]: false });
+    },
+    onPointerCancel: () => {
+      engineRef.current?.setTouchInput({ [patchKey]: false });
+    },
+    onLostPointerCapture: () => {
+      engineRef.current?.setTouchInput({ [patchKey]: false });
+    },
+    onContextMenu: (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+    },
+  });
+
   const showTouch =
     hud.phase === 'playing' &&
     !modalOpen &&
     !phoneOpen &&
     !fullMapOpen &&
-    (save.touchControls === 'on' || (save.touchControls === 'auto' && isTouchDevice));
+    (isMobileMode || save.touchControls === 'on' || (save.touchControls === 'auto' && isTouchDevice));
 
   const formatTime = (sec: number) => {
     const m = Math.floor(sec / 60);
@@ -453,6 +498,12 @@ export default function App() {
         terrainTheme={hud.terrainTheme}
         cameraMode={hud.cameraMode}
         speedKmh={hud.speedKmh}
+        inTunnel={hud.inTunnel}
+        isPlaying={hud.phase === 'playing'}
+      />
+      <SpeedMotionBlurOverlay
+        speedKmh={hud.speedKmh}
+        turboActive={hud.turboActive}
         inTunnel={hud.inTunnel}
         isPlaying={hud.phase === 'playing'}
       />
@@ -499,10 +550,48 @@ export default function App() {
             <h1 className="font-display text-5xl sm:text-6xl font-bold text-white leading-tight drop-shadow">
               على الخط
             </h1>
-            <p className="mt-2.5 text-base sm:text-lg text-[#ebe8e1] leading-relaxed">
+            <p className="mt-2.5 text-sm sm:text-lg text-[#ebe8e1] leading-relaxed">
               قُد التاكسي بين جبال الضفة، التزم بالإشارات ودوريات الشرطة، خذ طلبات الركاب وافتح المدن الجديدة، واشحن أو عبّئ بالمحطات.
             </p>
-            <div className="mt-6 flex flex-wrap items-center gap-3">
+
+            {/* Pre-start Device Selector: Smartphone vs PC */}
+            <div className="mt-4">
+              <div className="text-xs font-bold text-white/80 mb-2">اختر نوع جهازك قبل البدء:</div>
+              <div className="grid grid-cols-2 gap-2.5 max-w-md">
+                <button
+                  type="button"
+                  onClick={() => setDeviceMode('mobile')}
+                  className={`flex items-center gap-2.5 p-3 rounded-xl border text-right transition-all ${
+                    isMobileMode
+                      ? 'bg-amber-400/20 border-amber-400 text-white shadow-lg'
+                      : 'bg-[#12161d]/85 border-white/15 text-white/75 hover:border-white/35'
+                  }`}
+                >
+                  <Smartphone className={`w-6 h-6 shrink-0 ${isMobileMode ? 'text-amber-400' : 'text-white/60'}`} />
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold leading-tight">هاتف ذكي</div>
+                    <div className="text-[11px] text-white/70 truncate">لمس سلس وعدادات مبسّطة</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeviceMode('desktop')}
+                  className={`flex items-center gap-2.5 p-3 rounded-xl border text-right transition-all ${
+                    !isMobileMode
+                      ? 'bg-amber-400/20 border-amber-400 text-white shadow-lg'
+                      : 'bg-[#12161d]/85 border-white/15 text-white/75 hover:border-white/35'
+                  }`}
+                >
+                  <Monitor className={`w-6 h-6 shrink-0 ${!isMobileMode ? 'text-amber-400' : 'text-white/60'}`} />
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold leading-tight">حاسوب</div>
+                    <div className="text-[11px] text-white/70 truncate">كيبورد وواجهة كاملة</div>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center gap-3">
               <button
                 onClick={quickStart}
                 className="px-7 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.99] text-[#121418] font-display text-lg font-bold shadow-lg transition-all"
@@ -526,23 +615,36 @@ export default function App() {
         <div className="absolute inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-4">
           {/* Top Bar */}
           <div className="flex items-start justify-between gap-3">
-            <div className="flex flex-col gap-1 bg-[#121418]/86 border border-white/12 rounded-xl px-3.5 py-2 min-w-[210px] sm:min-w-[290px] pointer-events-auto">
-              <div className="flex items-center justify-between gap-3 text-xs sm:text-sm font-bold text-white">
+            <div
+              className={`flex flex-col gap-1 bg-[#121418]/86 border border-white/12 rounded-xl pointer-events-auto ${
+                isMobileMode ? 'px-2.5 py-1.5 min-w-[162px] max-w-[54vw]' : 'px-3.5 py-2 min-w-[210px] sm:min-w-[290px]'
+              }`}
+            >
+              <div className={`flex items-center justify-between gap-2 font-bold text-white ${isMobileMode ? 'text-[11px]' : 'text-xs sm:text-sm'}`}>
                 <span className="truncate">{hud.activeRouteLabel}</span>
                 <span className="tabular-nums text-amber-400 whitespace-nowrap">{hud.distanceLeftMeters} م</span>
               </div>
               <div className="h-1.5 w-full bg-white/12 rounded-full overflow-hidden">
                 <div className="h-full bg-amber-400 transition-all duration-150" style={{ width: `${hud.progressPct}%` }} />
               </div>
-              <div className="flex items-center justify-between gap-2 text-[11px] text-[#aeb5c2]">
-                <span>الزمن: <span className="tabular-nums text-white">{formatTime(hud.elapsedSeconds)}</span></span>
-                <span className={`font-bold ${PASSENGER_TYPES[hud.passengerType].badgeTextClass} truncate`}>
-                  {PASSENGER_TYPES[hud.passengerType].icon} {PASSENGER_TYPES[hud.passengerType].label}
-                </span>
-                <span className="text-amber-300 font-bold tabular-nums shrink-0">
-                  {hud.passengers}/{hud.maxSeats}
-                </span>
-              </div>
+              {!isMobileMode ? (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[#aeb5c2]">
+                  <span>الزمن: <span className="tabular-nums text-white">{formatTime(hud.elapsedSeconds)}</span></span>
+                  <span className={`font-bold ${PASSENGER_TYPES[hud.passengerType].badgeTextClass} truncate`}>
+                    {PASSENGER_TYPES[hud.passengerType].icon} {PASSENGER_TYPES[hud.passengerType].label}
+                  </span>
+                  <span className="text-amber-300 font-bold tabular-nums shrink-0">
+                    {hud.passengers}/{hud.maxSeats}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2 text-[10px] text-[#aeb5c2]">
+                  <span className="tabular-nums text-white">{formatTime(hud.elapsedSeconds)}</span>
+                  <span className="text-amber-300 font-bold tabular-nums shrink-0">
+                    ركاب: {hud.passengers}/{hud.maxSeats}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 pointer-events-auto">
@@ -743,8 +845,8 @@ export default function App() {
             )}
 
             {hud.nearPickupStop && (
-              <div className="px-4 py-2 rounded-xl bg-teal-500 text-[#121418] font-bold text-sm shadow-lg">
-                موقف ركاب أمامك ({hud.pickupWaitingCount}) — خفف السرعة واقترب لليمين للتحميل!
+              <div className="px-3.5 py-1.5 rounded-xl bg-teal-400 text-[#0c1415] font-bold text-xs sm:text-sm shadow-lg animate-pulse">
+                موقف ركاب أمامك ({hud.pickupWaitingCount}) — هدئ واقترب لليمين لتحميلهم!
               </div>
             )}
 
@@ -772,7 +874,7 @@ export default function App() {
           <div className="flex-1 flex items-end justify-between gap-3 mb-2">
             {!fullMapOpen && !modalOpen && !phoneOpen && (
               <>
-                <div className="flex flex-col items-start gap-2">
+                <div className={`flex flex-col items-start gap-1.5 ${isMobileMode ? 'scale-[0.82] origin-bottom-left' : ''}`}>
                   <LiveMinimap
                     getData={() => engineRef.current?.getLiveMapData() ?? null}
                     onExpand={() => setFullMapOpen(true)}
@@ -794,15 +896,17 @@ export default function App() {
                     />
                   )}
                 </div>
-                <div className="flex flex-col items-end gap-2">
-                  <RadioWidget
-                    station={save.radioStation}
-                    volume={save.radioVolume}
-                    soundEnabled={save.soundEnabled}
-                    isPlayingPhase={hud.phase === 'playing'}
-                    onChangeStation={handleChangeRadioStation}
-                    onChangeVolume={handleChangeRadioVolume}
-                  />
+                <div className={`flex flex-col items-end gap-1.5 ${isMobileMode ? 'scale-[0.86] origin-bottom-right' : ''}`}>
+                  {!isMobileMode && (
+                    <RadioWidget
+                      station={save.radioStation}
+                      volume={save.radioVolume}
+                      soundEnabled={save.soundEnabled}
+                      isPlayingPhase={hud.phase === 'playing'}
+                      onChangeStation={handleChangeRadioStation}
+                      onChangeVolume={handleChangeRadioVolume}
+                    />
+                  )}
                   {showTouch && (
                     <ManualShifter
                       transmissionMode={hud.transmissionMode}
@@ -824,43 +928,39 @@ export default function App() {
             )}
           </div>
 
-          {/* Touch Controls */}
+          {/* Ergonomic Smooth Multi-Touch Controls (zero-stick pointer capture) */}
           {showTouch && (
-            <div className="flex items-end justify-between gap-4 mb-2 pointer-events-none">
-              <div className="flex items-center gap-2 pointer-events-auto">
+            <div className="flex items-end justify-between gap-3 mb-1.5 pointer-events-none select-none touch-none">
+              <div className="flex items-center gap-2.5 pointer-events-auto">
                 <button
-                  onPointerDown={() => engineRef.current?.setTouchInput({ right: true })}
-                  onPointerUp={() => engineRef.current?.setTouchInput({ right: false })}
-                  onPointerLeave={() => engineRef.current?.setTouchInput({ right: false })}
+                  type="button"
+                  {...makeTouchHandlers('right')}
                   aria-label="يمين"
-                  className="w-16 h-16 rounded-2xl bg-[#121418]/84 border border-white/20 flex items-center justify-center text-white active:bg-amber-400 active:text-[#121418]"
+                  className="w-[68px] h-[68px] rounded-2xl bg-[#121418]/78 border-2 border-white/22 flex items-center justify-center text-white touch-none select-none active:scale-95 active:bg-amber-400 active:text-[#121418] transition-transform duration-75 shadow-lg"
                 >
-                  <ChevronRight className="w-8 h-8" />
+                  <ChevronRight className="w-9 h-9" />
                 </button>
                 <button
-                  onPointerDown={() => engineRef.current?.setTouchInput({ left: true })}
-                  onPointerUp={() => engineRef.current?.setTouchInput({ left: false })}
-                  onPointerLeave={() => engineRef.current?.setTouchInput({ left: false })}
+                  type="button"
+                  {...makeTouchHandlers('left')}
                   aria-label="يسار"
-                  className="w-16 h-16 rounded-2xl bg-[#121418]/84 border border-white/20 flex items-center justify-center text-white active:bg-amber-400 active:text-[#121418]"
+                  className="w-[68px] h-[68px] rounded-2xl bg-[#121418]/78 border-2 border-white/22 flex items-center justify-center text-white touch-none select-none active:scale-95 active:bg-amber-400 active:text-[#121418] transition-transform duration-75 shadow-lg"
                 >
-                  <ChevronLeft className="w-8 h-8" />
+                  <ChevronLeft className="w-9 h-9" />
                 </button>
               </div>
-              <div className="flex items-center gap-2 pointer-events-auto">
+              <div className="flex items-end gap-2.5 pointer-events-auto">
                 <button
-                  onPointerDown={() => engineRef.current?.setTouchInput({ brake: true })}
-                  onPointerUp={() => engineRef.current?.setTouchInput({ brake: false })}
-                  onPointerLeave={() => engineRef.current?.setTouchInput({ brake: false })}
-                  className="w-16 h-16 rounded-2xl bg-[#2a1717]/88 border border-red-400/35 font-bold text-xs text-red-200 active:bg-red-500 active:text-white"
+                  type="button"
+                  {...makeTouchHandlers('brake')}
+                  className="w-[62px] h-[66px] rounded-2xl bg-[#2a1717]/84 border-2 border-red-400/45 font-bold text-xs text-red-100 touch-none select-none active:scale-95 active:bg-red-500 active:text-white transition-transform duration-75 shadow-lg"
                 >
                   فرامل
                 </button>
                 <button
-                  onPointerDown={() => engineRef.current?.setTouchInput({ throttle: true })}
-                  onPointerUp={() => engineRef.current?.setTouchInput({ throttle: false })}
-                  onPointerLeave={() => engineRef.current?.setTouchInput({ throttle: false })}
-                  className="w-20 h-20 rounded-2xl bg-amber-400/90 border border-amber-200/40 font-display font-bold text-base text-[#121418] active:bg-amber-300"
+                  type="button"
+                  {...makeTouchHandlers('throttle')}
+                  className="w-[78px] h-[82px] rounded-2xl bg-amber-400/92 border-2 border-amber-200/60 font-display font-bold text-base text-[#121418] touch-none select-none active:scale-95 active:bg-amber-300 transition-transform duration-75 shadow-lg"
                 >
                   دعسة
                 </button>
@@ -868,8 +968,12 @@ export default function App() {
             </div>
           )}
 
-          {/* Bottom Cockpit HUD */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 bg-[#0e1116]/94 border border-white/14 rounded-2xl px-3 sm:px-4 py-2 pointer-events-auto shadow-2xl">
+          {/* Bottom Cockpit HUD (compact & minimal on Smartphone mode!) */}
+          <div
+            className={`flex items-center justify-between gap-2 bg-[#0e1116]/90 border border-white/14 rounded-2xl pointer-events-auto shadow-2xl ${
+              isMobileMode ? 'px-2.5 py-1.5 flex-nowrap' : 'flex-wrap px-3 sm:px-4 py-2 sm:gap-3'
+            }`}
+          >
             <DigitalGaugeCluster
               getLiveState={() => engineRef.current?.getLiveClusterState() ?? null}
               fallbackSpeedKmh={hud.speedKmh}
@@ -882,16 +986,15 @@ export default function App() {
               fallbackHealthPct={hud.healthPct}
               fallbackPatiencePct={hud.patiencePct}
               isElectric={hud.isElectric}
+              compact={isMobileMode}
             />
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 shrink-0">
               <button
-                onPointerDown={() => engineRef.current?.setTouchInput({ turbo: true })}
-                onPointerUp={() => engineRef.current?.setTouchInput({ turbo: false })}
-                onPointerLeave={() => engineRef.current?.setTouchInput({ turbo: false })}
-                onPointerCancel={() => engineRef.current?.setTouchInput({ turbo: false })}
+                type="button"
+                {...makeTouchHandlers('turbo')}
                 title="تيربو / نيترو (N أو Ctrl)"
-                className={`flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-bold transition-colors ${
+                className={`flex items-center gap-1 p-2 rounded-lg text-xs font-bold touch-none select-none transition-colors ${
                   hud.turboActive
                     ? 'bg-sky-400 text-[#121418]'
                     : hud.turboPct > 15
@@ -900,24 +1003,26 @@ export default function App() {
                 }`}
               >
                 <Zap className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">تيربو</span>
+                {!isMobileMode && <span className="hidden md:inline">تيربو</span>}
               </button>
+              {!isMobileMode && (
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.toggleDriftMode()}
+                  title="وضع التفحيط (F)"
+                  className={`flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-bold transition-colors ${
+                    hud.driftMode ? 'bg-orange-500 text-white' : 'bg-white/8 hover:bg-white/15 text-[#d1d5db]'
+                  }`}
+                >
+                  <Flame className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">تفحيط</span>
+                </button>
+              )}
               <button
-                onClick={() => engineRef.current?.toggleDriftMode()}
-                title="وضع التفحيط (F)"
-                className={`flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-bold transition-colors ${
-                  hud.driftMode ? 'bg-orange-500 text-white' : 'bg-white/8 hover:bg-white/15 text-[#d1d5db]'
-                }`}
-              >
-                <Flame className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">تفحيط</span>
-              </button>
-              <button
-                onPointerDown={() => engineRef.current?.setTouchInput({ horn: true })}
-                onPointerUp={() => engineRef.current?.setTouchInput({ horn: false })}
-                onPointerLeave={() => engineRef.current?.setTouchInput({ horn: false })}
+                type="button"
+                {...makeTouchHandlers('horn')}
                 title="زامور (H)"
-                className="p-2 rounded-lg bg-white/8 hover:bg-amber-400/25 text-white transition-colors"
+                className="p-2 rounded-lg bg-white/8 hover:bg-amber-400/25 text-white touch-none select-none transition-colors"
               >
                 <Megaphone className="w-4 h-4 text-amber-300" />
               </button>
@@ -981,6 +1086,32 @@ export default function App() {
                 <MapIcon className="w-4 h-4 text-amber-400" />
                 <span>الخريطة والمتجر</span>
               </button>
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDeviceMode('mobile')}
+                  className={`flex items-center justify-center gap-1.5 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                    isMobileMode
+                      ? 'bg-amber-400/20 border-amber-400 text-amber-200'
+                      : 'bg-white/5 border-white/12 text-[#aeb5c2] hover:text-white'
+                  }`}
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>وضع الهاتف</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeviceMode('desktop')}
+                  className={`flex items-center justify-center gap-1.5 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                    !isMobileMode
+                      ? 'bg-amber-400/20 border-amber-400 text-amber-200'
+                      : 'bg-white/5 border-white/12 text-[#aeb5c2] hover:text-white'
+                  }`}
+                >
+                  <Monitor className="w-3.5 h-3.5" />
+                  <span>وضع الحاسوب</span>
+                </button>
+              </div>
               <button
                 onClick={() => {
                   const v = VEHICLES[save.selectedVehicle];

@@ -331,10 +331,11 @@ export function buildPlayerTaxi(spec: VehicleSpec, textures: TexturePack): Playe
 
   const paintMat = new THREE.MeshPhysicalMaterial({
     color: spec.primaryColor,
-    roughness: isSport || isEv ? 0.18 : 0.28,
-    metalness: isSport || isEv ? 0.48 : 0.24,
-    clearcoat: 0.94,
-    clearcoatRoughness: 0.08,
+    roughness: isSport || isEv ? 0.14 : 0.22,
+    metalness: isSport || isEv ? 0.56 : 0.3,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 1.65,
   });
   const trimMat = new THREE.MeshStandardMaterial({
     color: 0x1e2127,
@@ -342,16 +343,20 @@ export function buildPlayerTaxi(spec: VehicleSpec, textures: TexturePack): Playe
     metalness: 0.28,
   });
   const chromeMat = new THREE.MeshStandardMaterial({
-    color: isEv ? 0x38bdf8 : 0xdbe2e8,
-    roughness: 0.16,
-    metalness: 0.92,
+    color: isEv ? 0x38bdf8 : 0xe5ecf2,
+    roughness: 0.1,
+    metalness: 0.96,
+    envMapIntensity: 1.9,
   });
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x121e28,
-    roughness: 0.06,
-    metalness: 0.15,
+    color: 0x102030,
+    roughness: 0.04,
+    metalness: 0.28,
     clearcoat: 1.0,
-    opacity: 0.9,
+    clearcoatRoughness: 0.03,
+    reflectivity: 1.0,
+    envMapIntensity: 2.35,
+    opacity: 0.88,
     transparent: true,
   });
   const checkerMat = new THREE.MeshStandardMaterial({
@@ -678,7 +683,17 @@ export function buildPlayerTaxi(spec: VehicleSpec, textures: TexturePack): Playe
   };
 }
 
-export type TrafficKind = 'sedan' | 'pickup' | 'minibus' | 'suv' | 'cargo_truck' | 'delivery_truck' | 'ambulance';
+export type TrafficKind =
+  | 'sedan'
+  | 'pickup'
+  | 'minibus'
+  | 'suv'
+  | 'cargo_truck'
+  | 'delivery_truck'
+  | 'ambulance'
+  | 'city_bus'
+  | 'tourist_bus'
+  | 'van';
 
 export function buildTrafficCar(
   kind: TrafficKind,
@@ -686,6 +701,234 @@ export function buildTrafficCar(
   textures: TexturePack,
 ): THREE.Group {
   const g = new THREE.Group();
+
+  // Dedicated realistic forward-facing (+Z) Palestinian Intercity & Tourist Buses ("باصات كبيرة")
+  if (kind === 'city_bus' || kind === 'tourist_bus') {
+    const isTourist = kind === 'tourist_bus';
+    const busLen = isTourist ? 11.2 : 10.4;
+    const busW = isTourist ? 2.6 : 2.52;
+    const busH = isTourist ? 3.25 : 2.95;
+    const wr = 0.52;
+
+    const bodyMat = new THREE.MeshPhysicalMaterial({
+      color: isTourist ? 0xf8fafc : colorHex,
+      roughness: 0.28,
+      metalness: 0.2,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.5,
+    });
+    const stripeColor = isTourist ? 0x1d4ed8 : 0x15803d;
+    const stripeMat = new THREE.MeshStandardMaterial({ color: stripeColor, roughness: 0.35, metalness: 0.25 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.38 });
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0d1f30,
+      roughness: 0.04,
+      metalness: 0.32,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      envMapIntensity: 2.25,
+    });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x181b20, roughness: 0.86 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.28, metalness: 0.82 });
+
+    // Main coach hull (single hero shadow caster for crisp performance)
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(busW, busH - 0.58, busLen), bodyMat);
+    hull.position.set(0, 0.58 + (busH - 0.58) / 2, 0);
+    hull.castShadow = true;
+    hull.receiveShadow = true;
+    g.add(hull);
+
+    // Lower skirt & signature side livery stripe
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(busW + 0.03, 0.42, busLen + 0.02), darkMat);
+    skirt.position.set(0, 0.66, 0);
+    g.add(skirt);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(busW + 0.04, 0.28, busLen + 0.03), stripeMat);
+    stripe.position.set(0, 1.24, 0);
+    g.add(stripe);
+    const goldAccent = new THREE.Mesh(new THREE.BoxGeometry(busW + 0.045, 0.08, busLen + 0.03), trimMat);
+    goldAccent.position.set(0, 1.44, 0);
+    g.add(goldAccent);
+
+    // Continuous glossy panoramic side window strip (both sides)
+    const sideWinH = isTourist ? 1.16 : 1.0;
+    const sideWinY = isTourist ? 2.28 : 2.1;
+    const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(busW + 0.05, sideWinH, busLen - 0.72), glassMat);
+    sideGlass.position.set(0, sideWinY, -0.08);
+    g.add(sideGlass);
+
+    // Window pillar dividers
+    for (let z = -busLen / 2 + 1.4; z <= busLen / 2 - 1.4; z += 1.65) {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(busW + 0.07, sideWinH + 0.04, 0.14), bodyMat);
+      pillar.position.set(0, sideWinY, z);
+      g.add(pillar);
+    }
+
+    // Tall panoramic front windshield & rear glass
+    const fWind = new THREE.Mesh(new THREE.BoxGeometry(busW - 0.18, isTourist ? 1.48 : 1.26, 0.1), glassMat);
+    fWind.position.set(0, isTourist ? 2.08 : 1.92, busLen / 2 + 0.02);
+    fWind.rotation.x = -0.06;
+    g.add(fWind);
+    const rWind = new THREE.Mesh(new THREE.BoxGeometry(busW - 0.36, 0.96, 0.08), glassMat);
+    rWind.position.set(0, busH - 0.88, -busLen / 2 - 0.02);
+    g.add(rWind);
+
+    // Glowing front LED route destination board ("نابلس • رام الله • قلقيلية")
+    const ledBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(1.55, 0.24, 0.08),
+      new THREE.MeshBasicMaterial({ color: isTourist ? 0x38bdf8 : 0xfbbf24 }),
+    );
+    ledBoard.position.set(0, busH - 0.28, busLen / 2 + 0.03);
+    g.add(ledBoard);
+
+    // Dual roof AC pods & low-profile luggage cap
+    for (const az of [-2.1, 2.0]) {
+      const ac = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.28, 1.85), new THREE.MeshStandardMaterial({ color: 0xe5e7eb, roughness: 0.48 }));
+      ac.position.set(0, busH + 0.14, az);
+      g.add(ac);
+    }
+
+    // Heavy front/rear bumpers, coach side mirrors & bright headlights/taillights
+    const fBump = new THREE.Mesh(new THREE.BoxGeometry(busW + 0.08, 0.38, 0.32), darkMat);
+    fBump.position.set(0, 0.56, busLen / 2 + 0.08);
+    g.add(fBump);
+    const rBump = new THREE.Mesh(new THREE.BoxGeometry(busW + 0.08, 0.34, 0.28), darkMat);
+    rBump.position.set(0, 0.56, -busLen / 2 - 0.06);
+    g.add(rBump);
+    for (const sx of [-1, 1]) {
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.46, 0.16), darkMat);
+      mirror.position.set(sx * (busW / 2 + 0.18), 2.15, busLen / 2 - 0.25);
+      g.add(mirror);
+      const hl = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, 0.2, 0.08),
+        new THREE.MeshBasicMaterial({ color: 0xfff3c4 }),
+      );
+      hl.position.set(sx * (busW / 2 - 0.42), 0.9, busLen / 2 + 0.06);
+      g.add(hl);
+      const tl = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 0.26, 0.08),
+        new THREE.MeshBasicMaterial({ color: 0xdc2626 }),
+      );
+      tl.position.set(sx * (busW / 2 - 0.36), 0.95, -busLen / 2 - 0.05);
+      g.add(tl);
+    }
+
+    // 6 heavy grounded bus wheels (front + dual rear axles for tourists, wide single+rear for city)
+    const wheelZs = isTourist ? [busLen / 2 - 2.05, -busLen / 2 + 1.85, -busLen / 2 + 3.15] : [busLen / 2 - 2.0, -busLen / 2 + 2.35];
+    for (const sz of wheelZs) {
+      for (const sx of [-(busW / 2 - 0.1), busW / 2 - 0.1]) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(wr, wr, 0.36, 12), darkMat);
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(sx, wr, sz);
+        g.add(wheel);
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(wr * 0.56, wr * 0.56, 0.38, 10), rimMat);
+        hub.rotation.z = Math.PI / 2;
+        hub.position.set(sx, wr, sz);
+        g.add(hub);
+      }
+    }
+
+    const shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(busW + 1.4, busLen + 1.6),
+      new THREE.MeshBasicMaterial({
+        map: textures.contactShadow,
+        transparent: true,
+        opacity: 0.6,
+        depthWrite: false,
+      }),
+    );
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.03;
+    g.add(shadow);
+    return g;
+  }
+
+  // Dedicated realistic forward-facing (+Z) Commercial Delivery Van ("فان بضائع")
+  if (kind === 'van') {
+    const wr = 0.38;
+    const bodyMat = new THREE.MeshPhysicalMaterial({
+      color: colorHex,
+      roughness: 0.32,
+      metalness: 0.22,
+      clearcoat: 0.72,
+      envMapIntensity: 1.45,
+    });
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x132638,
+      roughness: 0.04,
+      metalness: 0.3,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      envMapIntensity: 2.15,
+    });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e2026, roughness: 0.86 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.32, metalness: 0.8 });
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.04, 1.88, 5.2), bodyMat);
+    body.position.set(0, 0.42 + 0.94, -0.15);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    g.add(body);
+
+    const hood = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.0, 0.78), bodyMat);
+    hood.position.set(0, 0.92, 2.55);
+    hood.castShadow = true;
+    g.add(hood);
+
+    const wind = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.78, 0.1), glassMat);
+    wind.position.set(0, 1.76, 2.46);
+    wind.rotation.x = -0.26;
+    g.add(wind);
+
+    for (const sx of [-1.03, 1.03]) {
+      const sw = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.64, 1.25), glassMat);
+      sw.position.set(sx, 1.74, 1.38);
+      g.add(sw);
+      const hl = new THREE.Mesh(
+        new THREE.BoxGeometry(0.38, 0.18, 0.08),
+        new THREE.MeshBasicMaterial({ color: 0xfff3c4 }),
+      );
+      hl.position.set(sx * 0.68, 0.96, 2.94);
+      g.add(hl);
+      const tl = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 0.36, 0.08),
+        new THREE.MeshBasicMaterial({ color: 0xdc2626 }),
+      );
+      tl.position.set(sx * 0.82, 1.02, -2.76);
+      g.add(tl);
+    }
+
+    const roofRack = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.1, 2.8), darkMat);
+    roofRack.position.set(0, 2.35, -0.8);
+    g.add(roofRack);
+
+    for (const sz of [1.65, -1.65]) {
+      for (const sx of [-0.94, 0.94]) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(wr, wr, 0.26, 12), darkMat);
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(sx, wr, sz);
+        g.add(wheel);
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(wr * 0.56, wr * 0.56, 0.28, 8), rimMat);
+        hub.rotation.z = Math.PI / 2;
+        hub.position.set(sx, wr, sz);
+        g.add(hub);
+      }
+    }
+
+    const shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.1, 6.4),
+      new THREE.MeshBasicMaterial({
+        map: textures.contactShadow,
+        transparent: true,
+        opacity: 0.54,
+        depthWrite: false,
+      }),
+    );
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.03;
+    g.add(shadow);
+    return g;
+  }
 
   // Dedicated realistic forward-facing (+Z) Palestinian Cargo Box Truck & Flatbed Delivery Truck
   if (kind === 'cargo_truck' || kind === 'delivery_truck') {
@@ -702,7 +945,14 @@ export function buildTrafficCar(
     });
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.88 });
     const crateMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.85 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x15222e, roughness: 0.14, metalness: 0.35 });
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x142636,
+      roughness: 0.05,
+      metalness: 0.28,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      envMapIntensity: 2.1,
+    });
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e2026, roughness: 0.85 });
     const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.3, metalness: 0.82 });
     const wr = 0.48;
@@ -869,14 +1119,19 @@ export function buildTrafficCar(
 
   const bodyMat = new THREE.MeshPhysicalMaterial({
     color: kind === 'suv' ? 0x181b22 : kind === 'ambulance' ? 0xf8fafc : colorHex,
-    roughness: 0.36,
-    metalness: 0.28,
-    clearcoat: 0.55,
-  });
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x16222c,
-    roughness: 0.12,
+    roughness: 0.26,
     metalness: 0.32,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.07,
+    envMapIntensity: 1.45,
+  });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x142638,
+    roughness: 0.04,
+    metalness: 0.28,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
+    envMapIntensity: 2.15,
   });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e2026, roughness: 0.85 });
   const rimMat = new THREE.MeshStandardMaterial({ color: 0xb8c0ca, roughness: 0.3, metalness: 0.8 });
@@ -2171,10 +2426,13 @@ export function buildFuelStation(
       transparent: true,
       opacity: 0.28,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     }),
   );
   glowPad.rotation.x = -Math.PI / 2;
-  glowPad.position.set(-6.2, 0.05, 0);
+  glowPad.position.set(-6.2, 0.06, 0);
   g.add(glowPad);
 
   // Parked forward-facing delivery truck beside gas station (no backward fuel tanker!)
@@ -2441,6 +2699,7 @@ export interface PickupStopRig {
   passengersGroup: THREE.Group;
   passengerRigs: AnimatedPassengerRig[];
   glowPad: THREE.Mesh;
+  beacon: THREE.Group;
 }
 
 export function buildPickupStop(textures: TexturePack, waitingCount: number): PickupStopRig {
@@ -2498,8 +2757,8 @@ export function buildPickupStop(textures: TexturePack, waitingCount: number): Pi
       hasBag: i === 0,
       scale: 0.96 + (i % 2) * 0.06,
     });
-    // Sit flush on concrete bay top (y = 0.22), facing road (+X)
-    rig.root.position.set(-7.55, 0.22, pz);
+    // Sit safely back on concrete bay top (y = 0.22), facing road (+X) without touching asphalt
+    rig.root.position.set(-7.95, 0.22, pz);
     rig.root.rotation.y = Math.PI / 2;
     updatePassengerPose(rig, 'idle_wave', i * 1.4);
     passengersGroup.add(rig.root);
@@ -2508,19 +2767,40 @@ export function buildPickupStop(textures: TexturePack, waitingCount: number): Pi
   group.add(passengersGroup);
 
   const glowPad = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.8, 15),
+    new THREE.PlaneGeometry(5.4, 18),
     new THREE.MeshBasicMaterial({
       color: 0x14b8a6,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.44,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     }),
   );
   glowPad.rotation.x = -Math.PI / 2;
-  glowPad.position.set(-3.2, 0.05, 0);
+  glowPad.position.set(-3.2, 0.06, 0);
   group.add(glowPad);
 
-  return { group, passengersGroup, passengerRigs, glowPad };
+  // High-visibility floating teal beacon above waiting passengers so drivers spot stops from far away
+  const beacon = new THREE.Group();
+  beacon.position.set(-7.5, 5.2, 0);
+  const beaconDiamond = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.68, 0),
+    new THREE.MeshBasicMaterial({ color: 0x2dd4bf }),
+  );
+  beaconDiamond.scale.set(0.9, 1.35, 0.9);
+  beacon.add(beaconDiamond);
+  const beaconRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.92, 1.16, 16),
+    new THREE.MeshBasicMaterial({ color: 0x5eead4, side: THREE.DoubleSide, transparent: true, opacity: 0.72 }),
+  );
+  beaconRing.rotation.x = Math.PI / 2;
+  beaconRing.position.y = -0.35;
+  beacon.add(beaconRing);
+  group.add(beacon);
+
+  return { group, passengersGroup, passengerRigs, glowPad, beacon };
 }
 
 export function buildDropoffStation(textures: TexturePack, cityName = 'المدينة'): THREE.Group {
@@ -2542,9 +2822,9 @@ export function buildDropoffStation(textures: TexturePack, cityName = 'المد�
   const lampGlowMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
   const clothes = [0x1d4ed8, 0x334155, 0x047857, 0x9a3412, 0x6d28d9];
 
-  // Spacious paved multi-bay taxi complex plaza & raised passenger platform
-  const apron = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.14, 34), concreteMat);
-  apron.position.set(-13.8, 0.01, 0);
+  // Spacious paved multi-bay taxi complex plaza sitting cleanly OUTSIDE road asphalt (zero overlap/Z-fight!)
+  const apron = new THREE.Mesh(new THREE.BoxGeometry(14.2, 0.14, 34), concreteMat);
+  apron.position.set(-13.9, -0.05, 0);
   apron.receiveShadow = true;
   g.add(apron);
 
@@ -2648,23 +2928,23 @@ export function buildDropoffStation(textures: TexturePack, cityName = 'المد�
       new THREE.CylinderGeometry(0.24, 0.28, 1.05, 8),
       new THREE.MeshStandardMaterial({ color: clothes[idx % clothes.length], roughness: 0.78 }),
     );
-    torso.position.set(-12.7 + (idx % 2) * 0.5, 1.05, pz);
+    torso.position.set(-13.2 + (idx % 2) * 0.45, 0.89, pz);
     g.add(torso);
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 8), skinMat);
-    head.position.set(-12.7 + (idx % 2) * 0.5, 1.76, pz);
+    head.position.set(-13.2 + (idx % 2) * 0.45, 1.6, pz);
     g.add(head);
   });
 
-  // Realistic parked waiting taxis (yellow sedan taxis + white minibus) inside side bays!
+  // Realistic parked waiting taxis (yellow sedan taxis + white minibus) cleanly inside side bays!
   const parkedTaxi = buildTrafficCar('sedan', 0xf1b818, textures);
-  parkedTaxi.position.set(-8.9, 0.04, -12.6);
+  parkedTaxi.position.set(-9.6, 0.02, -12.6);
   g.add(parkedTaxi);
 
   const parkedBus = buildTrafficCar('minibus', 0xf8fafc, textures);
-  parkedBus.position.set(-8.9, 0.04, 12.2);
+  parkedBus.position.set(-9.6, 0.02, 12.2);
   g.add(parkedBus);
 
-  // Glowing golden arrival pull-in bay pad on the highway shoulder
+  // Glowing golden arrival pull-in bay pad cleanly above asphalt with polygonOffset (zero flicker)
   const pad = new THREE.Mesh(
     new THREE.PlaneGeometry(6.0, 22),
     new THREE.MeshBasicMaterial({
@@ -2672,10 +2952,13 @@ export function buildDropoffStation(textures: TexturePack, cityName = 'المد�
       transparent: true,
       opacity: 0.34,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     }),
   );
   pad.rotation.x = -Math.PI / 2;
-  pad.position.set(-3.1, 0.05, 0);
+  pad.position.set(-3.1, 0.06, 0);
   g.add(pad);
 
   // Expanded Grand Garage wing for Qalqilya ("كراج الحديقة الكبير — كراج قلقيلية")!
@@ -4408,6 +4691,221 @@ export function buildAnimatedLedScreen(canvasTexture: THREE.CanvasTexture): THRE
   faceBack.position.set(-1.62, 9.2, 0);
   faceBack.rotation.y = -Math.PI / 2;
   g.add(faceBack);
+
+  return g;
+}
+
+/**
+ * Iconic Real Palestinian Universities & Bethlehem's Church of the Nativity + Manger Square!
+ * Oriented facing local +X so when placed on the LEFT side (rotation.y = heading + Math.PI)
+ * the grand facade, plaza & Arabic signboard face directly toward the road.
+ */
+export function buildCityIconicInstitution(cityId: CityId, textures: TexturePack): THREE.Group | null {
+  if (
+    cityId !== 'ramallah' &&
+    cityId !== 'jenin' &&
+    cityId !== 'nablus' &&
+    cityId !== 'tulkarm' &&
+    cityId !== 'bethlehem'
+  ) {
+    return null;
+  }
+
+  const g = new THREE.Group();
+  const stoneMat = new THREE.MeshStandardMaterial({ map: textures.limestone, roughness: 0.82 });
+  const creamMat = new THREE.MeshStandardMaterial({ color: 0xf5efe2, roughness: 0.72 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xf2b824, roughness: 0.24, metalness: 0.82 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.35 });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0ea5e9,
+    roughness: 0.06,
+    metalness: 0.38,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 2.2,
+  });
+
+  if (cityId === 'bethlehem') {
+    // Extra-wide Grand Manger Square ("ساحة المهد الكبيرة") & Church of the Nativity ("كنيسة المهد")
+    const plaza = new THREE.Mesh(new THREE.BoxGeometry(26, 0.22, 42), creamMat);
+    plaza.position.set(-13.5, 0.02, 0);
+    plaza.receiveShadow = true;
+    g.add(plaza);
+
+    const innerTile = new THREE.Mesh(
+      new THREE.BoxGeometry(16, 0.06, 26),
+      new THREE.MeshStandardMaterial({ color: 0xe2d6c1, roughness: 0.8 }),
+    );
+    innerTile.position.set(-8.5, 0.14, 0);
+    innerTile.receiveShadow = true;
+    g.add(innerTile);
+
+    // Fortress-like pale limestone Basilica of the Nativity
+    const nave = new THREE.Mesh(new THREE.BoxGeometry(12.5, 9.8, 22.0), stoneMat);
+    nave.position.set(-19.5, 5.0, 0);
+    nave.castShadow = true;
+    nave.receiveShadow = true;
+    g.add(nave);
+
+    // Pitched roof over Basilica
+    const roofL = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.45, 22.6), new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.65 }));
+    roofL.position.set(-16.4, 10.9, 0);
+    roofL.rotation.z = -0.34;
+    g.add(roofL);
+    const roofR = roofL.clone();
+    roofR.position.set(-22.6, 10.9, 0);
+    roofR.rotation.z = 0.34;
+    g.add(roofR);
+
+    // Famous low arched Door of Humility portal facing the wide square (+X)
+    const portal = new THREE.Mesh(new THREE.BoxGeometry(1.4, 4.4, 4.8), stoneMat);
+    portal.position.set(-13.1, 2.3, 0);
+    g.add(portal);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(0.4, 2.2, 1.5), new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.85 }));
+    door.position.set(-12.35, 1.2, 0);
+    g.add(door);
+
+    // Tall stone Bell Tower on side corner with golden Bethlehem cross/star
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(4.4, 19.0, 4.4), stoneMat);
+    tower.position.set(-16.0, 9.6, -12.6);
+    tower.castShadow = true;
+    g.add(tower);
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(2.6, 3.8, 4), darkMat);
+    spire.position.set(-16.0, 21.0, -12.6);
+    spire.rotation.y = Math.PI / 4;
+    g.add(spire);
+    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.4, 0.24), goldMat);
+    crossV.position.set(-16.0, 23.8, -12.6);
+    g.add(crossV);
+    const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 1.4), goldMat);
+    crossH.position.set(-16.0, 24.2, -12.6);
+    g.add(crossH);
+
+    // Cypress trees & glowing lanterns framing Manger Square
+    for (const tz of [-16, -9, 9, 16]) {
+      const tree = buildCypressTree(1.05);
+      tree.position.set(-5.2, 0.14, tz);
+      g.add(tree);
+    }
+
+    const signTex = textures.makeCustomSign('كنيسة المهد • ساحة المهد', 'CHURCH OF THE NATIVITY', '#1e293b', '#facc15');
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.2, 11.5), new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.35 }));
+    signBoard.position.set(-2.6, 4.2, 0);
+    g.add(signBoard);
+    for (const sz of [-4.8, 4.8]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 4.0, 8), darkMat);
+      post.position.set(-2.6, 2.0, sz);
+      g.add(post);
+    }
+    return g;
+  }
+
+  // Grand Palestinian University Campus (AAUP Ramallah, AAUP Jenin, An-Najah Nablus, PTUK Kadoorie Tulkarm)
+  const meta: Record<'ramallah' | 'jenin' | 'nablus' | 'tulkarm', { ar: string; en: string; accent: number; signBg: string }> = {
+    ramallah: {
+      ar: 'الجامعة العربية الأمريكية',
+      en: 'AAUP • RAMALLAH CAMPUS',
+      accent: 0x0f766e,
+      signBg: '#0c4a3e',
+    },
+    jenin: {
+      ar: 'الجامعة العربية الأمريكية',
+      en: 'AAUP • JENIN MAIN CAMPUS',
+      accent: 0x0f766e,
+      signBg: '#0c4a3e',
+    },
+    nablus: {
+      ar: 'جامعة النجاح الوطنية',
+      en: 'AN-NAJAH NATIONAL UNIVERSITY',
+      accent: 0x1d4ed8,
+      signBg: '#1e3a8a',
+    },
+    tulkarm: {
+      ar: 'جامعة فلسطين التقنية - خضوري',
+      en: 'PTUK • KADOORIE UNIVERSITY',
+      accent: 0x15803d,
+      signBg: '#14532d',
+    },
+  };
+  const info = meta[cityId];
+  const accentMat = new THREE.MeshStandardMaterial({ color: info.accent, roughness: 0.38, metalness: 0.25 });
+
+  // Paved university courtyard plaza cleanly back from the road
+  const plaza = new THREE.Mesh(new THREE.BoxGeometry(20, 0.2, 34), creamMat);
+  plaza.position.set(-10.5, 0.02, 0);
+  plaza.receiveShadow = true;
+  g.add(plaza);
+
+  // Main campus building (single hero shadow caster)
+  const mainHall = new THREE.Mesh(new THREE.BoxGeometry(10.5, 11.2, 26.0), cityId === 'tulkarm' ? creamMat : stoneMat);
+  mainHall.position.set(-15.5, 5.7, 0);
+  mainHall.castShadow = true;
+  mainHall.receiveShadow = true;
+  g.add(mainHall);
+
+  // Symmetrical glossy glass wings + entrance atrium facing +X (toward road)
+  const atrium = new THREE.Mesh(new THREE.BoxGeometry(1.6, 8.8, 9.2), glassMat);
+  atrium.position.set(-9.9, 5.0, 0);
+  g.add(atrium);
+
+  for (const wz of [-8.8, 8.8]) {
+    const winStrip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 6.2, 6.4), glassMat);
+    winStrip.position.set(-10.18, 6.1, wz);
+    g.add(winStrip);
+  }
+
+  // Grand entrance columns & accent fascia
+  for (const cz of [-4.6, -2.2, 2.2, 4.6]) {
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 7.6, 10), creamMat);
+    col.position.set(-8.6, 3.9, cz);
+    g.add(col);
+  }
+  const roofBand = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.9, 26.8), accentMat);
+  roofBand.position.set(-15.4, 11.6, 0);
+  g.add(roofBand);
+
+  // Distinct signature crown per university
+  if (cityId === 'ramallah' || cityId === 'jenin') {
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(2.8, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), goldMat);
+    dome.position.set(-14.8, 12.0, 0);
+    g.add(dome);
+  } else if (cityId === 'nablus') {
+    const crown = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.2, 8.0), glassMat);
+    crown.position.set(-14.5, 13.4, 0);
+    g.add(crown);
+    const fin = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.22, 4.2, 8), goldMat);
+    fin.position.set(-12.2, 16.0, 0);
+    g.add(fin);
+  } else {
+    // Kadoorie heritage arched central tower
+    const clockTow = new THREE.Mesh(new THREE.BoxGeometry(3.8, 5.2, 4.2), stoneMat);
+    clockTow.position.set(-12.6, 14.2, 0);
+    g.add(clockTow);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(2.8, 2.2, 4), accentMat);
+    cap.position.set(-12.6, 17.8, 0);
+    cap.rotation.y = Math.PI / 4;
+    g.add(cap);
+  }
+
+  // Flagpole & courtyard trees (olive/citrus!)
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 7.2, 6), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.7 }));
+  pole.position.set(-4.2, 3.6, -9.5);
+  g.add(pole);
+  const flag = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.1, 2.0), new THREE.MeshBasicMaterial({ color: 0x16a34a }));
+  flag.position.set(-4.2, 6.6, -10.5);
+  g.add(flag);
+
+  for (const tz of [-13.2, 13.2]) {
+    const tree = cityId === 'tulkarm' ? buildCitrusTree(0.95) : buildOliveTree(1.0);
+    tree.position.set(-5.0, 0.12, tz);
+    g.add(tree);
+  }
+
+  // Large readable campus signboard facing the road (+X)
+  const signTex = textures.makeCustomSign(info.ar, info.en, info.signBg, '#facc15');
+  const signBoard = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.3, 12.2), new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.34 }));
+  signBoard.position.set(-9.4, 13.2, 0);
+  g.add(signBoard);
 
   return g;
 }

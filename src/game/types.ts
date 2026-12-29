@@ -153,7 +153,10 @@ export interface SaveState {
   licensePlateText: string;
   licensePlateStyle: LicensePlateStyle;
   windshieldCharm: WindshieldCharmId;
+  deviceMode: DeviceMode;
 }
+
+export type DeviceMode = 'desktop' | 'mobile';
 
 export type LicensePlateStyle = 'pal_green' | 'pal_taxi' | 'pal_ev' | 'vip_black';
 
@@ -177,12 +180,12 @@ export const PLATE_STYLE_OPTIONS: {
 }[] = [
   {
     id: 'pal_green',
-    label: 'فلسطينية رسمية',
+    label: 'فلسطينية خضراء',
     badge: 'P',
-    bgClass: 'bg-[#f4f4f1]',
-    stripClass: 'bg-[#15803d]',
-    textClass: 'text-[#14532d]',
-    borderClass: 'border-[#166534]',
+    bgClass: 'bg-[#15803d]',
+    stripClass: 'bg-[#14532d]',
+    textClass: 'text-white',
+    borderClass: 'border-[#dcfce7]',
   },
   {
     id: 'pal_taxi',
@@ -1113,8 +1116,8 @@ const RAW_ROUTES: RawRouteMeta[] = [
     difficulty: 2,
     theme: 'hills',
     roadTitle: 'طريق حاجز صرة — جيت — عزون — قلقيلية',
-    curveFactor: 1.22,
-    hillFactor: 1.02,
+    curveFactor: 0.42,
+    hillFactor: 0.85,
   },
   {
     from: 'tulkarm',
